@@ -4,7 +4,7 @@ vi.mock("server-only", () => ({}));
 import { VoiceError } from "../src/features/voice/errors";
 import { getVoiceConfig, transcribeAudio } from "../src/features/voice/provider";
 
-const live = { mode: "live" as const, apiKey: "sk-test-secret-value", model: "gpt-4o-mini-transcribe" };
+const live = { mode: "live" as const, apiKey: "sk-test-secret-value", model: "whisper-large-v3" };
 const audio = () => new File([new Uint8Array(32)], "recording.webm", { type: "audio/webm" });
 
 function jsonResponse(body: unknown, status = 200) {
@@ -20,22 +20,25 @@ beforeEach(() => { vi.useRealTimers(); });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe("voice configuration", () => {
+  it("never falls back to an OpenAI credential", () => {
+    expect(() => getVoiceConfig({ RELAY_VOICE_MODE: "live", OPENAI_API_KEY: "wrong-provider-key" })).toThrow(VoiceError);
+  });
   it("defaults to demo mode when unset", () => {
     expect(getVoiceConfig({})).toEqual({ mode: "demo" });
     expect(getVoiceConfig({ RELAY_VOICE_MODE: " DEMO " })).toEqual({ mode: "demo" });
   });
 
   it("requires a key for live mode and defaults the model", () => {
-    expect(getVoiceConfig({ RELAY_VOICE_MODE: "live", OPENAI_API_KEY: "sk-test" })).toEqual({
-      mode: "live", apiKey: "sk-test", model: "gpt-4o-mini-transcribe",
+    expect(getVoiceConfig({ RELAY_VOICE_MODE: "live", GROQ_API_KEY: "sk-test" })).toEqual({
+      mode: "live", apiKey: "sk-test", model: "whisper-large-v3",
     });
-    expect(getVoiceConfig({ RELAY_VOICE_MODE: "live", OPENAI_API_KEY: "sk-test", RELAY_TRANSCRIPTION_MODEL: "whisper-1" }))
-      .toEqual({ mode: "live", apiKey: "sk-test", model: "whisper-1" });
+    expect(getVoiceConfig({ RELAY_VOICE_MODE: "live", GROQ_API_KEY: "sk-test", RELAY_TRANSCRIPTION_MODEL: "whisper-large-v3-turbo" }))
+      .toEqual({ mode: "live", apiKey: "sk-test", model: "whisper-large-v3-turbo" });
   });
 
   it.each([
     { RELAY_VOICE_MODE: "live" },
-    { RELAY_VOICE_MODE: "live", OPENAI_API_KEY: "   " },
+    { RELAY_VOICE_MODE: "live", GROQ_API_KEY: "   " },
     { RELAY_VOICE_MODE: "production" },
   ])("fails closed for an unusable configuration (%j)", (env) => {
     expect(() => getVoiceConfig(env)).toThrow(VoiceError);
@@ -44,17 +47,32 @@ describe("voice configuration", () => {
 });
 
 describe("transcribeAudio provider call", () => {
+  it("keeps the deadline active while reading the provider body", async () => {
+    vi.useFakeTimers();
+    const cancelled = vi.fn();
+    const fetchImpl = vi.fn().mockResolvedValue(new Response(new ReadableStream({ cancel: cancelled })));
+    const result = transcribeAudio(audio(), live, fetchImpl);
+    const assertion = expectVoiceError(result, "provider_timeout");
+    await vi.advanceTimersByTimeAsync(30_000);
+    await assertion;
+    expect(cancelled).toHaveBeenCalled();
+  });
+
+  it("rejects oversized provider responses", async () => {
+    await expectVoiceError(transcribeAudio(audio(), live, vi.fn().mockResolvedValue(new Response("x".repeat(70_000)))), "provider_failed");
+  });
   it("posts multipart audio to the official endpoint and returns trimmed text", async () => {
     const fetchImpl = vi.fn().mockResolvedValue(jsonResponse({ text: "  DEMO transcript.  " }));
     await expect(transcribeAudio(audio(), live, fetchImpl)).resolves.toBe("DEMO transcript.");
 
     const [url, init] = fetchImpl.mock.calls[0];
-    expect(url).toBe("https://api.openai.com/v1/audio/transcriptions");
+    expect(url).toBe("https://api.groq.com/openai/v1/audio/transcriptions");
     expect(init.method).toBe("POST");
     expect(init.headers.Authorization).toBe("Bearer sk-test-secret-value");
     expect(init.cache).toBe("no-store");
+    expect(init.redirect).toBe("error");
     const form = init.body as FormData;
-    expect(form.get("model")).toBe("gpt-4o-mini-transcribe");
+    expect(form.get("model")).toBe("whisper-large-v3");
     expect(form.get("response_format")).toBe("json");
     expect((form.get("file") as File).name).toBe("recording.webm");
   });

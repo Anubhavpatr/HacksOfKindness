@@ -1,4 +1,5 @@
 import "server-only";
+import { readVoiceBody, VoiceBodyError } from "./body";
 import { VOICE_ERROR_STATUS, VoiceError } from "./errors";
 import {
   MAX_REQUEST_BYTES,
@@ -19,43 +20,27 @@ function isMultipart(request: Request): boolean {
 // Read the whole body into a bounded buffer before multipart parsing. Parsing
 // request.formData() directly would buffer an unbounded upload, so the streamed
 // byte count (not Content-Length) is the authority here.
-async function readBoundedBody(request: Request): Promise<Uint8Array> {
+async function readBoundedBody(request: Request): Promise<Uint8Array<ArrayBuffer>> {
   const declared = request.headers.get("content-length");
   if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > MAX_REQUEST_BYTES)) {
     throw new RequestError(413, "The request body is too large.");
   }
   if (!request.body) throw new RequestError(400, "Attach a recorded audio file.");
 
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let bytes = 0;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30_000);
   try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytes += value.byteLength;
-      if (bytes > MAX_REQUEST_BYTES) {
-        await reader.cancel();
-        throw new RequestError(413, "The request body is too large.");
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-
-  const body = new Uint8Array(bytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return body;
+    return await readVoiceBody(request.body, MAX_REQUEST_BYTES, AbortSignal.any([controller.signal, request.signal]));
+  } catch (error) {
+    if (error instanceof VoiceBodyError && error.code === "too_large") throw new RequestError(413, "The request body is too large.");
+    if (error instanceof VoiceBodyError && error.code === "aborted") throw new RequestError(408, "The upload took too long. Please try again.");
+    throw new RequestError(400, "The upload could not be read. Record again and retry.");
+  } finally { clearTimeout(timer); }
 }
 
 export async function readTranscribeInput(request: Request): Promise<TranscribeForm> {
   const origin = request.headers.get("origin");
-  if ((origin && origin !== new URL(request.url).origin) || request.headers.get("sec-fetch-site") === "cross-site") {
+  if ((origin !== null && origin !== new URL(request.url).origin) || request.headers.get("sec-fetch-site") === "cross-site") {
     throw new RequestError(403, "Cross-origin writes are not allowed.");
   }
   if (!isMultipart(request)) {
@@ -72,6 +57,10 @@ export async function readTranscribeInput(request: Request): Promise<TranscribeF
     throw new RequestError(400, "The upload could not be read. Record again and retry.");
   }
 
+  if ([...form.keys()].some((key) => key !== "audio" && key !== "syntheticConfirmed") ||
+      form.getAll("audio").length !== 1 || form.getAll("syntheticConfirmed").length !== 1) {
+    throw new RequestError(400, "Provide exactly one audio file and synthetic confirmation.");
+  }
   const audio = form.get("audio");
   if (!(audio instanceof File)) throw new RequestError(400, "Attach a recorded audio file.");
 

@@ -1,153 +1,144 @@
-# HacksOfKindness — Relay
+# Relay — Autohand parallel implementation playbook
 
-**One handover. Coordinated care.**
+Repository: https://github.com/Anubhavpatr/HacksOfKindness . Checked main at eaacd98e78cabb03cdb560656ef9120b6d9cfe22 (Feature 01 drafts implemented). These are instructions, not executed changes. Windows PowerShell, Git, Docker Desktop, Node and installed autohand-cli assumed. Run commands in the indicated directories, stop on errors. Do not expose the synthetic app publicly. Actual live AI requires your own API key and compatible model.
 
-A local rural patient-transfer coordination prototype. [Feature 01](RELAY_FEATURE_01.md) adds PostgreSQL-backed synthetic transfer drafts to the existing Next.js, Drizzle and PostgreSQL 17 foundation.
-
-**Synthetic data only, localhost only.** Create, list, open and edit fictional transfer drafts. AI, authentication, clinical acceptance, transport booking, dispatch and hospital integrations are not implemented. Do not deploy publicly or enter real patient information. Public/shared use requires server-enforced authentication and per-transfer authorisation first.
-
-## Local setup
-
-Use Node.js 22.13+ (22 LTS) or 24 LTS, npm, and Docker with Compose v2. The app runs on the host; only PostgreSQL runs in Docker.
-
-```bash
-nvm use                       # optional; .nvmrc selects Node 22
-npm ci
-# Create only if absent. Never overwrite an existing environment file.
-test -f .env.local || cp .env.example .env.local
-npm run db:up
-npm run db:migrate
-npm run dev
-```
-
-PowerShell environment-file equivalent:
+## 1. Prepare
+From repository root, ensure `git status --short` is empty; commit/review any local changes yourself first. Do not discard them. Check `autohand --help` for --prompt and `autohand --about`; sign in interactively with `autohand` if needed, then exit. Extract this ZIP into the parent of the repo (folder `relay-agent-kit` should sit next to repo). If downloaded elsewhere change ZIP path.
 
 ```powershell
-if (-not (Test-Path .env.local)) { Copy-Item .env.example .env.local }
+# Main checkout, e.g. C:\Projects\HacksOfKindness
+Expand-Archive -Path "$HOME\Downloads\relay-agent-kit.zip" -DestinationPath ..
+git status --short
+git switch main
+git pull --ff-only origin main
+git log -1 --oneline
+New-Item -ItemType Directory -Force ..\relay-worktrees | Out-Null
+git worktree add -b feat/ai-handover ..\relay-worktrees\ai main
+git worktree add -b feat/voice ..\relay-worktrees\voice main
+git worktree add -b feat/coordination ..\relay-worktrees\coordination main
+git worktree list
 ```
 
-Open the address printed by Next.js (normally http://localhost:3000).
+These commands assume fresh branches and directories; if a name exists, inspect `git worktree list` and reuse the intended checkout or choose a new name. Never force checkout. Each directory shares Git history but has its own working files, dependencies, ignored env files and Next build output. No need for `autohand --worktree` because we already created them manually. Do not use --yes, --unrestricted or --auto-mode. Approve legitimate scoped edits yourself. Run each block in a separate PowerShell terminal initially opened at the main checkout. No need to copy real .env.local into worktrees.
 
-```bash
-curl -i http://localhost:3000/api/health
-```
+## 2. Run three agents at once
 
-Healthy: HTTP 200, `{"status":"ok","database":"connected"}`. Unavailable or invalid configuration: HTTP 503, `{"status":"unavailable","database":"disconnected"}`. Responses use `Cache-Control: no-store` and never include raw database errors. This tests connectivity, not schema completeness; migration checks are a separate deployment step.
-
-The local password in `.env.example` and Compose is intentionally a development placeholder. PostgreSQL binds only to `127.0.0.1:5432`. If that port is occupied, change the Compose mapping to `127.0.0.1:5433:5432` and the local URL to port 5433. Do not stop another database.
-
-## Commands
-
-| Command | Purpose |
-| --- | --- |
-| `npm run dev` | Development server bound to 127.0.0.1 |
-| `npm run build` / `npm start` | Build / serve the production app |
-| `npm test` | Configuration, health, transfer validation and API regression tests |
-| `npm run test:integration` | Opt-in rollback-only PostgreSQL transfer tests |
-| `npm run test:smoke` | Opt-in local HTTP persistence check; leaves one synthetic draft |
-| `npm run lint` / `npm run typecheck` | ESLint / generated Next.js types and TypeScript |
-| `npm run db:up` | Start PostgreSQL and wait for its healthcheck |
-| `npm run db:down` | Stop Compose; retain the database volume |
-| `npm run db:generate` | Generate SQL and snapshots after schema edits |
-| `npm run db:migrate` | Apply pending migrations once |
-| `npm run db:studio` | Local database inspection; do not expose publicly |
-
-Do not use `docker compose down -v`: it deletes persisted data. Initial user/password/database variables do not reinitialize an existing volume. Migrations are explicit release operations, never app-start hooks. Review generated SQL before applying it, especially on a hosted database. Keep migration SQL and metadata in version control; do not use `drizzle-kit push` as the normal workflow.
-
-## Configuration and server boundary
-
-| Variable | Behavior |
-| --- | --- |
-| `DATABASE_URL` | Required when the server first accesses the database; never public |
-| `MIGRATION_DATABASE_URL` | Optional separate session connection for CLI migrations |
-| `DB_POOL_MAX` | Positive safe integer; defaults to 5 per Node process |
-| `DB_SSL_CA` | Optional trusted CA in PEM format; literal `\n` becomes a newline |
-
-Next.js and Drizzle load `.env.local`; existing process environment variables take precedence. Real credentials remain ignored by Git. There is no `NEXT_PUBLIC_DATABASE_URL`. The database client imports `server-only`, creates its pool lazily, and reuses it across requests (and development hot reloads). Builds need neither credentials nor a database. System fonts avoid build-time external font downloads.
-
-Connections wait at most 5 seconds for acquisition; PostgreSQL statements time out at 5 seconds and client queries at 6 seconds. Idle clients expire after 30 seconds. Idle-connection failures are handled with a fixed, credential-free log message. Readiness is deliberately small and public for this demo; restrict it and add rate limits/monitoring as appropriate when deploying.
-
-Remote connections always verify TLS certificates and hostnames. Only loopback hosts (`localhost`, `127.0.0.1`, `::1`) may use plaintext. Supported URL query parameter: `sslmode=verify-full` (or `disable` on loopback). Other query parameters are rejected to prevent driver overrides of hosts, TLS, credentials, or timeout policy. Configure custom CAs using `DB_SSL_CA`, with **all URL SSL parameters removed**. Never disable certificate verification.
-
-`src/db/config.ts` shares validation and parsed credentials with Drizzle. Both consumers use the same host/port/user/password/database fields because Drizzle's URL form cannot carry explicit SSL options and its URL decoding differs from pg. URL-encoded credentials and database names are decoded once. An omitted port means 5432 for both consumers. Missing user/password fields are omitted, permitting pg's normal environment defaults; use explicit credentials in deployment URLs. The dedicated `relay` schema must stay outside Supabase's exposed Data API schemas. The transfer service sets `updatedAt` using the database clock on every edit. Status transitions and audit events remain future work.
-
-## Supabase over IPv4
-
-In the project's **Connect** panel, copy the exact **Session pooler** URI (port 5432). Host, region and username are project-specific; the direct connection generally requires IPv6. Set the URI in the deployment secret store or ignored `.env.local`, substituting a URL-encoded database password:
-
-```dotenv
-DATABASE_URL=postgresql://postgres.PROJECT_REF:URL_ENCODED_PASSWORD@POOLER_HOST:5432/postgres?sslmode=verify-full
-DB_POOL_MAX=5
-```
-
-Use the database password, not an API key. If provider CA configuration is required, obtain the trusted CA from the provider, set `DB_SSL_CA`, and remove the URI's `sslmode` parameter. Review and run `npm run db:migrate`, then verify health. Switching URLs does not copy data; migrations create the schema only. Hosted connectivity requires real credentials and has not been tested as part of this bootstrap.
-
-For transient/serverless deployments, use the dashboard's **Transaction pooler** URI on port 6543, with `DB_POOL_MAX=1` or `2`, and a separate `MIGRATION_DATABASE_URL` pointing to the session pooler on port 5432. Do not use named prepared statements or session-dependent features through transaction pooling. Pool limits apply per instance; size the total across replicas.
-
-Reference: [Supabase connection methods](https://supabase.com/docs/guides/database/connecting-to-postgres) and [node-postgres TLS configuration](https://node-postgres.com/features/ssl).
-
-## Verification and deployment
-
-```bash
+### Terminal 1 (AI handover)
+```powershell
+Set-Location ..\relay-worktrees\ai
 npm ci
-npm run db:up
-npm run db:generate          # unchanged schema should produce no new migration
+$kit = (Resolve-Path ..\..\relay-agent-kit).Path
+$prompt = (Get-Content -Raw "$kit\00-CONTRACT.md") + "`n`n" + (Get-Content -Raw "$kit\01-AI-HANDOVER.md")
+autohand --prompt $prompt
+```
+
+### Terminal 2 (voice)
+```powershell
+Set-Location ..\relay-worktrees\voice
+npm ci
+$kit = (Resolve-Path ..\..\relay-agent-kit).Path
+$prompt = (Get-Content -Raw "$kit\00-CONTRACT.md") + "`n`n" + (Get-Content -Raw "$kit\02-VOICE.md")
+autohand --prompt $prompt
+```
+
+### Terminal 3 (coordination)
+Use a fresh isolated PostgreSQL instance; Compose's fixed project name and port would otherwise collide. These are local placeholder credentials. Use a fresh name if container exists; do not delete existing containers to fix conflicts. Confirm port is unused.
+```powershell
+Set-Location ..\relay-worktrees\coordination
+npm ci
+docker run -d --name relay-agent3-db -e POSTGRES_USER=relay -e POSTGRES_PASSWORD=relay_local_dev_only -e POSTGRES_DB=relay -p 127.0.0.1:55433:5432 postgres:17
+docker exec relay-agent3-db pg_isready -U relay -d relay
+# Repeat pg_isready until accepting connections before continuing.
+$env:DATABASE_URL = 'postgresql://relay:relay_local_dev_only@127.0.0.1:55433/relay'
+$env:MIGRATION_DATABASE_URL = $env:DATABASE_URL
+$env:RELAY_COORDINATION_TESTS = '1'
+$kit = (Resolve-Path ..\..\relay-agent-kit).Path
+$prompt = (Get-Content -Raw "$kit\00-CONTRACT.md") + "`n`n" + (Get-Content -Raw "$kit\03-COORDINATION.md")
+autohand --prompt $prompt
+```
+If command mode cannot complete due to permissions, run `autohand` interactively inside that same worktree, and paste the combined prompt (`$prompt | Set-Clipboard`). Only approve commands you understand. Avoid running all agents in the same folder.
+
+## 3. Review and commit each branch
+In each agent terminal after the agent stops, inspect `git status --short`, `git diff`, `git diff --check`, untracked files, and reported test results. Run `npm test`, `npm run lint`, `npm run typecheck`, `npm run build` sequentially. Agent 3 must also generate/review/apply its migration to its own DB and run new integration tests. Do not stage secrets, node_modules or build output. Then run the corresponding commit below (only after review; `git add -A` stages all changes in that tree).
+
+```powershell
+# Terminal 1
+git add -A
+git diff --cached --check
+git diff --cached --stat
+git commit -m "feat: structure synthetic handovers"
+# Terminal 2
+git add -A
+git diff --cached --check
+git diff --cached --stat
+git commit -m "feat: capture and transcribe synthetic handovers"
+# Terminal 3
+git add -A
+git diff --cached --check
+git diff --cached --stat
+git commit -m "feat: coordinate reviewed transfers"
+```
+
+## 4. Integrate in a fourth worktree
+From main checkout:
+```powershell
+git worktree add -b integration/relay-mvp ..\relay-worktrees\integration main
+Set-Location ..\relay-worktrees\integration
+git merge --no-ff feat/ai-handover
+git merge --no-ff feat/voice
+git merge --no-ff feat/coordination
+npm ci
+```
+Stop at any conflict. Inspect `git status`; resolve intentionally or `git merge --abort` and investigate. Do not blindly choose ours/theirs. Create integration database:
+```powershell
+docker run -d --name relay-integration-db -e POSTGRES_USER=relay -e POSTGRES_PASSWORD=relay_local_dev_only -e POSTGRES_DB=relay -p 127.0.0.1:55434:5432 postgres:17
+docker exec relay-integration-db pg_isready -U relay -d relay
+# Repeat until accepting connections.
+$env:DATABASE_URL = 'postgresql://relay:relay_local_dev_only@127.0.0.1:55434/relay'
+$env:MIGRATION_DATABASE_URL = $env:DATABASE_URL
+$env:RELAY_COORDINATION_TESTS = '1'
 npm run db:migrate
-npm run db:migrate           # safely skips already applied migrations
+$kit = (Resolve-Path ..\..\relay-agent-kit).Path
+$prompt = (Get-Content -Raw "$kit\00-CONTRACT.md") + "`n`n" + (Get-Content -Raw "$kit\04-INTEGRATION.md")
+autohand --prompt $prompt
+```
+If you want browser testing, use `npm run dev -- --port 3004` in integration worktree (same database environment), visit http://127.0.0.1:3004. Default demo modes require no provider key; actual AI mode requires configuration in ignored .env.local or process environment; never paste a real key into agent prompts. Avoid running multiple app instances on 3000.
+
+## 5. Final verification and merge
+Review Agent 4 diff and run:
+```powershell
 npm test
 npm run lint
 npm run typecheck
 npm run build
-npm audit
-
-docker compose exec -T postgres psql -U relay -d relay -c "SELECT current_database(), version();"
-docker compose exec -T postgres psql -U relay -d relay -c "SELECT table_schema, table_name FROM information_schema.tables WHERE table_schema = 'relay';"
-git check-ignore .env.local
+npm run test:integration -- tests/integration/coordination.integration.ts
+git diff --check
+git status --short
 ```
+Verify end-to-end in browser: create synthetic draft → voice sample/manual input → structure → correct and review → approve → three simulated recipient decisions → doctor dashboard changes to ready; second transfer decline remains blocked. Test reload, stale draft rejection, no provider key, and duplicate acknowledgements. Run smoke commands documented by agent 4. Existing draft integration suite only accepts local port 5432 and explicit RELAY_LOCAL_DB_TESTS=1; do not bypass guard or point it at hosted DB. On your trusted local Compose instance only, after stopping other DB users, apply reviewed migrations and run the existing suite separately with proper local config. Record skipped checks honestly.
 
-With the app running and **only this newly created local database** in use: verify HTTP 200, run `docker compose stop postgres`, verify HTTP 503, run `npm run db:up`, and verify HTTP 200 again. Never do outage testing against shared or hosted databases. `.github/workflows/ci.yml` runs checks and migration/recovery probes against its own PostgreSQL 17 container.
-
-**Feature 01 is not for public deployment.** For local production-mode testing, use `npm run build` and `npm start` (loopback only). Before any eventual shared deployment, add server-enforced authentication and per-transfer authorisation. Run reviewed migrations once per release using an owner role; use a separate least-privilege application role in a real deployment. Configure HTTPS, access controls, audit logging, backups with restore tests, monitoring, retention and data residency before handling healthcare information, and obtain institutional approval.
-
-Dependency notes: ESLint 9 matches the current Next.js plugins' peer ranges (ESLint 10 does not); upgrade when that compatibility gap closes. A scoped `esbuild` override patches Drizzle Kit's legacy loader dependency to the patched range Drizzle Kit itself uses. Keep the lockfile and recheck migration generation/application when updating this override.
-
-
-## Feature 01: synthetic transfer drafts
-
-Open `/transfers` from the landing page. Create a draft at `/transfers/new`, choose two different fictional facilities, and enter synthetic notes. **Fill fictional example** populates the form but never saves it. Saving creates a server-generated reference and redirects to `/transfers/:id`; edits persist on that page. References and draft status are read-only. Proposed destinations are not confirmations of acceptance.
-
-The additive `0001` migration adds nullable `sending_facility`, `receiving_facility` and `raw_handover` text columns. Nulls preserve legacy rows without invented values; the UI explicitly labels missing data and requires all three fields on save. The `(status, updated_at DESC, id DESC)` index supports the capped list query. Migration `0000` and database credentials/TLS/pooling configuration are unchanged.
-
-| Method | Endpoint | Success |
-| --- | --- | --- |
-| POST | `/api/transfers` | 201, created draft object |
-| GET | `/api/transfers` | 200, up to 100 draft objects, most recently updated first |
-| GET | `/api/transfers/:id` | 200, draft object |
-| PATCH | `/api/transfers/:id` | 200, updated draft object; requires all three editable fields |
-
-Write JSON with exactly `sendingFacility`, `receivingFacility`, and `rawHandover`. Values are trimmed. Facilities must come from the fictional allowlist and differ; notes must contain 1–6,000 characters and no null bytes. Unknown keys, including status/IDs/references/timestamps, are rejected. Dates are ISO 8601. Request bodies are capped at 48 KiB even without a Content-Length header. Use `Content-Type: application/json`; cross-origin browser writes are rejected. This origin check is not authentication.
-
-Errors: 400 invalid JSON/fields/UUID, 403 cross-origin write, 404 missing or non-draft read, 409 non-draft edit, 413 oversized body, 415 unsupported content type, and a sanitized 503 for database failures. All responses use `Cache-Control: no-store`. Reads never expose non-draft records; edits use one atomic `UPDATE ... WHERE id = ... AND status = 'draft' RETURNING`. References use `TR-` plus a full UUID, with three bounded attempts on unique-reference collisions. No user-authored notes or database error parameters are logged by the feature.
-
-The list/detail server components call the server-only service directly; only the shared interactive form is a client component. The form retains input after save failures and disables duplicate submissions while saving. A lost connection may leave save confirmation uncertain: check the draft list before retrying. Concurrent edits are last-successful-write-wins; edit-version checks, pagination beyond the newest 100 drafts, audit history and access control are outside Feature 01.
-
-### Feature verification
-
-First confirm both database URLs (if present) point to your local Compose demo database, never a hosted/shared instance. Review migration SQL before applying it.
-
-```bash
-npm run db:up
-npm run db:migrate
-npm test
-RELAY_LOCAL_DB_TESTS=1 npm run test:integration
-npm run lint
-npm run typecheck
-npm run build
-npm run dev
-# In another terminal, with that local app running:
-RELAY_LOCAL_DB_TESTS=1 npm run test:smoke
+After review in integration worktree:
+```powershell
+git add -A
+git diff --cached --check
+git diff --cached --stat
+git commit -m "feat: integrate Relay transfer demo"
 ```
+Return to main checkout (from integration folder this example assumes main folder named HacksOfKindness):
+```powershell
+Set-Location ..\..\HacksOfKindness
+git status --short
+git switch main
+git pull --ff-only origin main
+git merge --ff-only integration/relay-mvp
+# If this fails, integrate new main into integration branch, resolve and rerun checks.
+# Only after local and final checks:
+git push origin main
+```
+If using protected branches, push integration branch and open a PR instead. Before applying migrations to any database verify connection target; use Supabase session pooler for eventual migrations and do not expose demo publicly. Do not run `docker compose down -v` or destructive cleanup. Stop only your own named disposable test containers when finished (`docker stop relay-agent3-db relay-integration-db`); retain until no longer needed. Optional: remove clean worktrees via `git worktree remove ../relay-worktrees/ai` etc. Keep branches until verified merged. No forced removal.
 
-PowerShell opt-in: `$env:RELAY_LOCAL_DB_TESTS="1"`, then `npm run test:integration` or `npm run test:smoke`. Integration tests require the `relay` user/database at `127.0.0.1:5432` and roll back every fixture, including simulated non-draft states. The HTTP smoke script additionally requires a loopback server and **retains one clearly synthetic draft** for inspection. Override its address with `RELAY_SMOKE_BASE_URL=http://127.0.0.1:3001` if needed. Never point either test harness at a real healthcare database.
+References: https://docs.autohand.ai/working-with-autohand-code/cli-reference ; https://docs.autohand.ai/working-with-autohand-code/worktrees ; https://git-scm.com/docs/git-worktree . CLI flags may vary by installed version; verify `autohand --help`. No commands executed on your PC by this guide.
 
-Browser checks: fill the fictional example, verify it is unsaved, save and follow the detail redirect, edit and reload, return to the list and reload, test required/distinct facilities, and confirm no send/approve controls. Check a missing UUID displays the not-found screen. CI runs unit and rollback-only integration tests plus the local HTTP persistence smoke check.
+## Voice transcription configuration
+
+Voice capture uses Groq Whisper Large V3 through server-only native fetch. Set `GROQ_API_KEY`, `RELAY_TRANSCRIPTION_MODEL=whisper-large-v3`, and explicitly opt in with `RELAY_VOICE_MODE=live`; the default is `demo`. `OPENAI_API_KEY` remains separate for AI handover. Use fictional synthetic audio only. Demo mode offers a labelled local sample, not a transcription of a recording. See [voice setup, API contract, and verification](docs/agent-voice.md). The standalone component is ready for later UI integration.

@@ -40,6 +40,8 @@ export function isAcceptedAudioType(value: string): value is AcceptedAudioType {
 
 export function hasAcceptedExtension(name: string, type: string): boolean {
   if (!isAcceptedAudioType(type)) return false;
+  if (name.length > 255 || name.includes("/") || name.includes("\\") ||
+      [...name].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) return false;
   const lower = name.trim().toLowerCase();
   return ACCEPTED_EXTENSIONS[normalizeAudioType(type) as AcceptedAudioType].some((extension) =>
     lower.endsWith(extension),

@@ -50,6 +50,10 @@ describe("voice audio validation", () => {
     expect(hasAcceptedExtension("RECORDING.WEBM", "audio/webm")).toBe(true);
   });
 
+  it.each(["../recording.webm", "folder\\recording.webm", "bad\u0000name.webm", "x".repeat(256) + ".webm"])("rejects unsafe file name %j", (name) => {
+    expect(audioFileSchema.safeParse(audio(16, "audio/webm", name)).success).toBe(false);
+  });
+
   it("rejects empty and oversized recordings at the exact boundary", () => {
     expect(audioFileSchema.safeParse(audio(0)).success).toBe(false);
     expect(audioFileSchema.safeParse(audio(MAX_AUDIO_BYTES)).success).toBe(true);
