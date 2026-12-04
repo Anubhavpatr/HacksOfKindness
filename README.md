@@ -139,6 +139,22 @@ If using protected branches, push integration branch and open a PR instead. Befo
 
 References: https://docs.autohand.ai/working-with-autohand-code/cli-reference ; https://docs.autohand.ai/working-with-autohand-code/worktrees ; https://git-scm.com/docs/git-worktree . CLI flags may vary by installed version; verify `autohand --help`. No commands executed on your PC by this guide.
 
-## Voice transcription configuration
+## AI and voice configuration
 
-Voice capture uses Groq Whisper Large V3 through server-only native fetch. Set `GROQ_API_KEY`, `RELAY_TRANSCRIPTION_MODEL=whisper-large-v3`, and explicitly opt in with `RELAY_VOICE_MODE=live`; the default is `demo`. `OPENAI_API_KEY` remains separate for AI handover. Use fictional synthetic audio only. Demo mode offers a labelled local sample, not a transcription of a recording. See [voice setup, API contract, and verification](docs/agent-voice.md). The standalone component is ready for later UI integration.
+Both features use one server-only `GROQ_API_KEY` and native fetch. New installations make no external requests:
+
+```dotenv
+GROQ_API_KEY=
+RELAY_AI_MODE=demo
+RELAY_HANDOVER_MODEL=openai/gpt-oss-20b
+RELAY_VOICE_MODE=demo
+RELAY_TRANSCRIPTION_MODEL=whisper-large-v3
+```
+
+For manual live testing, supply your own Groq key in ignored `.env.local` or server environment configuration, explicitly change each desired mode to `live`, and restart the app. Never use `NEXT_PUBLIC_` for credentials or put real keys in prompts, logs, or tracked files. Both modes must be `live` to enable both external features; they can also be enabled independently. Existing database configuration is unchanged.
+
+Handover posts JSON to `https://api.groq.com/openai/v1/chat/completions`, using strict structured outputs with `openai/gpt-oss-20b` by default. Blank model values use this default; overrides must support Groq strict structured outputs. Server validation still requires exact source quotations and later human review. Voice posts multipart audio to `https://api.groq.com/openai/v1/audio/transcriptions` using `whisper-large-v3`.
+
+Use fictional synthetic notes and audio only, with explicit consent before external calls. Handover demo extracts labelled source lines. Voice demo offers a labelled local fictional sample and refuses recording transcription; live failures never silently substitute demo output. Account/model access and free-tier quotas depend on your Groq account. The app remains a local synthetic demonstration, not a clinical system.
+
+See [handover setup and verification](docs/agent-ai.md) and [voice setup and verification](docs/agent-voice.md). VoiceCapture remains standalone; transfer form, coordination, and dashboard integration are deferred. The playbook above describes future human-directed work, not operations performed by the provider migration.

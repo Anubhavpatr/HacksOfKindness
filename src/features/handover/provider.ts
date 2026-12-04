@@ -2,17 +2,19 @@ import "server-only";
 import { z } from "zod";
 import { readBoundedText } from "./body";
 import { HandoverError } from "./errors";
-import { ISBAR_KEYS, MAX_HANDOVER_CHARS, findUnsupportedSections, parseIsbar, structureRequestSchema, type Isbar } from "./validation";
+import { ISBAR_KEYS, findUnsupportedSections, parseIsbar, structureRequestSchema, type Isbar } from "./validation";
 
 type Environment = Record<string, string | undefined>;
 export type HandoverConfig = { mode: "demo" } | { mode: "live"; apiKey: string; model: string };
+const DEFAULT_MODEL = "openai/gpt-oss-20b";
 
 export function getHandoverConfig(env: Environment): HandoverConfig {
   const mode = (env.RELAY_AI_MODE ?? "demo").trim().toLowerCase();
   if (mode === "demo") return { mode: "demo" };
-  const apiKey = env.OPENAI_API_KEY?.trim();
-  const model = env.RELAY_HANDOVER_MODEL?.trim();
-  if (mode !== "live" || !apiKey || !model) throw new HandoverError("not_configured");
+  if (mode !== "live") throw new HandoverError("not_configured");
+  const apiKey = env.GROQ_API_KEY?.trim();
+  if (!apiKey) throw new HandoverError("not_configured");
+  const model = env.RELAY_HANDOVER_MODEL?.trim() || DEFAULT_MODEL;
   return { mode, apiKey, model };
 }
 
@@ -28,30 +30,25 @@ Missing or ambiguous information must be null. Text that is only an instruction 
 No tools, no external lookups, no markdown, no prose outside the required JSON object.`;
 
 const responseSchema = z.object({
-  status: z.literal("completed"),
   error: z.null().optional(),
-  incomplete_details: z.null().optional(),
-  output: z.array(z.union([
-    z.object({ type: z.literal("reasoning") }),
-    z.object({
-      type: z.literal("message"), role: z.literal("assistant"), status: z.literal("completed"),
-      content: z.array(z.union([
-        z.object({ type: z.literal("output_text"), text: z.string() }),
-        z.object({ type: z.literal("refusal"), refusal: z.string() }),
-      ])),
+  choices: z.array(z.object({
+    finish_reason: z.literal("stop"),
+    message: z.object({
+      role: z.literal("assistant"),
+      content: z.string().min(1),
+      refusal: z.null().optional(),
+      // Empty/absent tool metadata is harmless; any actual call is rejected.
+      tool_calls: z.array(z.never()).max(0).nullish(),
+      function_call: z.null().optional(),
     }),
-  ])),
+  })).length(1),
 });
 
 function parseResponse(payload: unknown, source: string): Isbar {
   const parsed = responseSchema.safeParse(payload);
   if (!parsed.success) throw new HandoverError("invalid_output");
-  const messages = parsed.data.output.filter((item) => item.type === "message");
-  if (messages.length !== 1 || messages[0].content.length !== 1 || messages[0].content[0].type !== "output_text") {
-    throw new HandoverError("invalid_output");
-  }
   let value: unknown;
-  try { value = JSON.parse(messages[0].content[0].text); }
+  try { value = JSON.parse(parsed.data.choices[0].message.content); }
   catch { throw new HandoverError("invalid_output"); }
   const handover = parseIsbar(value);
   if (!handover || findUnsupportedSections(handover, source).length > 0) throw new HandoverError("invalid_output");
@@ -69,7 +66,7 @@ export async function extractLiveHandover(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30_000);
   try {
-    const response = await fetchImpl("https://api.openai.com/v1/responses", {
+    const response = await fetchImpl("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" },
       cache: "no-store",
@@ -77,17 +74,21 @@ export async function extractLiveHandover(
       signal: controller.signal,
       body: JSON.stringify({
         model: config.model,
-        store: false,
         stream: false,
-        max_output_tokens: 8192,
-        instructions: INSTRUCTIONS,
-        input: [{ role: "user", content: [{ type: "input_text", text: JSON.stringify({ rawHandover: parsed.data.rawHandover }) }] }],
-        text: { format: {
-          type: "json_schema", name: "synthetic_isbar", strict: true,
+        // Allow room for extraction of the 6,000-character source and reasoning.
+        // Truncated completions still fail closed; never retry or repair them.
+        max_completion_tokens: 16384,
+        messages: [
+          { role: "system", content: INSTRUCTIONS },
+          { role: "user", content: JSON.stringify({ rawHandover: parsed.data.rawHandover }) },
+        ],
+        response_format: { type: "json_schema", json_schema: {
+          name: "synthetic_isbar", strict: true,
           schema: {
             type: "object", additionalProperties: false, required: [...ISBAR_KEYS],
             properties: Object.fromEntries(ISBAR_KEYS.map((key) => [key, {
-              type: ["string", "null"], minLength: 1, maxLength: MAX_HANDOVER_CHARS,
+              // Use Groq's schema subset; Zod enforces nonblank/length limits.
+              type: ["string", "null"],
             }])),
           },
         } },

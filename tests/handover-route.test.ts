@@ -26,15 +26,16 @@ async function expectError(response: Response, status: number) {
 }
 beforeEach(() => {
   vi.stubEnv("RELAY_AI_MODE", "demo");
-  vi.stubEnv("OPENAI_API_KEY", "test-secret-key");
-  vi.stubEnv("RELAY_HANDOVER_MODEL", "gpt-4.1-mini");
+  vi.stubEnv("GROQ_API_KEY", "test-secret-key");
+  vi.stubEnv("RELAY_HANDOVER_MODEL", "openai/gpt-oss-20b");
   fetchMock.mockReset().mockRejectedValue(new Error("Unexpected network call"));
   vi.stubGlobal("fetch", fetchMock);
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("POST /api/handover/structure", () => {
-  it("returns the exact demo contract without calling an external service", async () => {
+  it("returns the exact demo contract without credentials or an external request", async () => {
+    vi.stubEnv("GROQ_API_KEY", "");
     const response = await POST(request());
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
@@ -120,18 +121,29 @@ describe("POST /api/handover/structure", () => {
 
   it("fails closed for incomplete live configuration", async () => {
     vi.stubEnv("RELAY_AI_MODE", "live");
-    vi.stubEnv("RELAY_HANDOVER_MODEL", "");
+    vi.stubEnv("GROQ_API_KEY", "");
     await expectError(await POST(request()), 503);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("returns verified live output as ai, never demo", async () => {
+  it.each(["openai/gpt-oss-20b", "", "   "])("returns verified live output with configured/default model (%j), never demo", async (model) => {
+    vi.stubEnv("RELAY_HANDOVER_MODEL", model);
     vi.stubEnv("RELAY_AI_MODE", "live");
     const handover = { ...empty, situation: "Fictional review request." };
-    fetchMock.mockResolvedValue(new Response(JSON.stringify({ status: "completed", output: [{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: JSON.stringify(handover) }] }] })));
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ choices: [{ finish_reason: "stop", message: { role: "assistant", content: JSON.stringify(handover) } }] })));
     const response = await POST(request());
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ handover, mode: "ai" });
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(fetchMock.mock.calls[0][0]).toBe("https://api.groq.com/openai/v1/chat/completions");
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).model).toBe("openai/gpt-oss-20b");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns a sanitized error for truncated live output without demo fallback", async () => {
+    vi.stubEnv("RELAY_AI_MODE", "live");
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ choices: [{ finish_reason: "length", message: { role: "assistant", content: `test-secret-key ${input.rawHandover}` } }] })));
+    await expectError(await POST(request()), 502);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 

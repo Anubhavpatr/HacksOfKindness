@@ -1,15 +1,10 @@
 # AI handover — contract A
 
-## Implementation plan and scope
+## Migration scope and implementation
 
-Preserve the merged client-safe ISBAR/request schemas and quote validators. Complete only the missing handover modules and `/api/handover/structure`; leave voice, transfers, database, UI, dependencies, shared environment files and the user's README changes untouched.
+Inspected baseline `d9d825c94d1b0fb7b6687a28d6230affa0af3eb2` with a clean working tree. The handover provider, deterministic demo extractor, validation, bounded reader, service, and route already existed. Voice was already on Groq. This migration preserves both features and changes only the handover configuration, request/response adapter, tests, environment example, and provider documentation/instructions.
 
-1. Test and implement deterministic labelled-line demo extraction.
-2. Test and implement a server-only Responses API provider with strict structured output, explicit live configuration, no stored response, bounded time/response size, and source-quotation validation.
-3. Test and implement the service and HTTP route, including synthetic consent, origin/content-type checks, actual streamed size limits and sanitized errors.
-4. Run the full tests, lint, typecheck and production build sequentially, then exercise the demo endpoint locally. No paid provider calls, delegation, commits or pushes.
-
-The existing implementation contained validation and validation tests only. Demo extraction, live provider, service, route and documentation were absent. The voice implementation is independent; the only cross-feature change is the type compatibility correction identified during final verification and documented below.
+Implementation sequence: adapt provider/route regression tests to Groq and observe expected failures; migrate the provider while retaining the prompt and guards; update shared configuration and future agent instructions; search tracked files for obsolete provider dependencies; run tests, lint, typecheck, build and diff checks sequentially. No live provider calls, new dependencies, worktrees, delegation, commits or pushes are part of verification.
 
 ## HTTP contract
 
@@ -64,19 +59,33 @@ Only single labelled lines are extracted. Full ISBAR labels and `I:`, `S:`, `B:`
 
 ## Live mode
 
-Set these **server-only** values in your existing ignored `.env.local` or process environment; this task does not edit shared environment files:
+New installations use the following defaults; neither feature makes external requests in demo mode:
 
 ```dotenv
-RELAY_AI_MODE=live
-OPENAI_API_KEY=YOUR_SERVER_SIDE_KEY
-RELAY_HANDOVER_MODEL=gpt-4.1-mini
+GROQ_API_KEY=
+RELAY_AI_MODE=demo
+RELAY_HANDOVER_MODEL=openai/gpt-oss-20b
+RELAY_VOICE_MODE=demo
+RELAY_TRANSCRIPTION_MODEL=whisper-large-v3
 ```
 
-Both the key and model are required for live mode. Unsupported modes and incomplete live configuration fail closed. Model names are configurable; select a model supporting the Responses API and strict structured outputs. The documented example is `gpt-4.1-mini`, whose official model page lists Responses and structured-output support. No live credentials or model access have been verified here. [Model documentation](https://developers.openai.com/api/docs/models/gpt-4.1-mini)
+For manual live testing, set these **server-only** values in your ignored `.env.local` or server environment, using your own key, then restart the app:
 
-The server uses native fetch to the fixed `https://api.openai.com/v1/responses` endpoint with `text.format.type: "json_schema"`, `strict: true`, five required nullable fields, and `additionalProperties: false`. It sends `store: false` and `stream: false`. `store: false` disables response storage for later retrieval; it is not a claim of zero provider retention. [Structured outputs](https://developers.openai.com/api/docs/guides/structured-outputs), [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create)
+```dotenv
+GROQ_API_KEY=YOUR_GROQ_API_KEY
+RELAY_AI_MODE=live
+RELAY_HANDOVER_MODEL=openai/gpt-oss-20b
+RELAY_VOICE_MODE=live
+RELAY_TRANSCRIPTION_MODEL=whisper-large-v3
+```
 
-One request is made per invocation, with no automatic retry and no silent demo fallback. The provider deadline is 30 seconds **including reading the response body**. Responses are capped at 256 KiB; generated output is capped at 8,192 tokens. Incomplete or truncated output is rejected rather than repaired or silently shortened. Redirects are rejected. The implementation accepts one completed assistant output-text message (and optional reasoning items), rejects refusals/tool calls/ambiguous messages, parses its JSON and applies the existing Zod and exact-quotation validators.
+Both features share `GROQ_API_KEY`. Their modes are independent: keep voice in `demo` when testing only handover. Never prefix credentials with `NEXT_PUBLIC_`. This task does not read or modify actual `.env.local` credentials. Whitespace/case are normalized for the mode; invalid modes and blank live credentials fail closed. A missing/blank model defaults to `openai/gpt-oss-20b`; a nonblank override must support Groq strict structured outputs. Legacy provider credentials are ignored. Live account access and quotas have not been verified.
+
+The server sends native fetch JSON to `https://api.groq.com/openai/v1/chat/completions`. The request contains `model`, `stream:false`, `max_completion_tokens:16384`, a fixed system message, and a separate user message containing `JSON.stringify({rawHandover})`. `response_format` selects `json_schema` with name `synthetic_isbar` and `strict:true`; the schema requires all five string-or-null fields and forbids additional properties. Groq's supported schema subset is used; Zod independently enforces nonblank strings and the 6,000-character limits. No tools or external actions are enabled. [Groq structured outputs](https://console.groq.com/docs/structured-outputs), [Groq API reference](https://console.groq.com/docs/api-reference)
+
+One request is made per invocation with no automatic retry or silent demo fallback. The deadline is 30 seconds **including response-body reading**. Responses are capped at 256 KiB; the completion token budget of 16,384 leaves room for extraction and model reasoning. Output exceeding that budget is rejected rather than repaired or silently shortened. Redirects are rejected and fetch uses `cache:no-store`. No provider-retention guarantee is claimed.
+
+The parser requires exactly one completion choice with `finish_reason:"stop"`, an assistant message and non-null string content. It rejects refusals, nonempty tool calls (including legacy function calls), truncation, malformed JSON, absent/extra ISBAR keys, invalid field lengths and unsupported quotations. Benign provider metadata such as usage/reasoning is ignored. The content is parsed as JSON and passed through the unchanged `parseIsbar()` and `findUnsupportedSections()` validators. Strict output formatting is not a substitute for source validation or human review.
 
 The fixed system instructions treat source notes as untrusted data, ignore embedded instructions and prohibit inference, diagnosis and model-authored recommendations. Source notes are passed separately as JSON in a user-role input. No tools, remote lookups, provider endpoint overrides or third-party services are enabled. Keys and raw provider exceptions never enter client code, logs or error responses.
 
@@ -86,7 +95,7 @@ Exact-quotation validation prevents novel wording; it cannot establish the truth
 
 - Existing `src/features/handover/validation.ts` and its tests are retained unchanged.
 - `demo.ts`: deterministic line extraction.
-- `provider.ts`: server configuration, Responses request, timeout and output validation.
+- `provider.ts`: server configuration, Groq Chat Completions request, timeout and output validation.
 - `service.ts`: input/consent validation and explicit mode selection.
 - `body.ts`, `http.ts`, `errors.ts`: bounded stream reading and sanitized HTTP errors.
 - `src/app/api/handover/structure/route.ts`: uncached Node.js route.
@@ -109,18 +118,29 @@ curl -i http://127.0.0.1:3000/api/handover/structure \
   --data '{"rawHandover":"Situation: Fictional review request.","syntheticConfirmed":true}'
 ```
 
-Expected: HTTP 200, mode `demo`, the exact situation quote, and null for the four other fields. Missing confirmation returns 400. A cross-origin request returns 403. Live mode with missing key/model returns 503 rather than a demo result. Do not use live mode during automated tests.
+Expected: HTTP 200, mode `demo`, the exact situation quote, and null for the four other fields. Missing confirmation returns 400. A cross-origin request returns 403. Live mode with a missing Groq key returns 503 rather than a demo result. Do not use live mode during automated tests.
 
-Voice behavior, shared schemas, routes for existing features, package files, environment files and the user's README modifications are preserved. Coordination and dashboard integration are explicitly deferred.
+Voice runtime code, recorder lifecycle, validation and tests are unchanged. Database schemas, transfer routes, UI, package files, coordination and dashboard integration are untouched.
 
-### Necessary voice compatibility correction
+## Migration inspection and change inventory
 
-The merged voice HTTP helper failed TypeScript compilation at `new Response(body)` because its return annotation widened its newly allocated bytes to `Uint8Array<ArrayBufferLike>`, which could imply SharedArrayBuffer-backed data. `BodyInit` requires ArrayBuffer-backed bytes. Its return type is now `Promise<Uint8Array<ArrayBuffer>>`, matching the existing `new Uint8Array(bytes)` allocation. This is a one-line type-only correction needed for the shared application build; no voice parsing, provider, API or runtime behavior is changed.
+Inspected `AGENTS.md`, bundled Next.js route/server-boundary docs, `src/features/handover/{provider,service,validation,body,errors}.ts`, `src/app/api/handover/structure/route.ts`, `src/features/voice/provider.ts`, both handover provider/route test files, `.env.example`, `README.md`, both agent docs, and `relay-agent-kit/{00-CONTRACT,01-AI-HANDOVER,02-VOICE,04-INTEGRATION}.md`.
 
-### Verified results
+Modified only:
 
-- Merged baseline: 168 tests passed before implementation.
-- Final sequential run: `npm test` passed all 230 tests across 10 files, followed by passing lint, typecheck and production build. The build also succeeded with database credentials cleared.
-- Production HTTP smoke on loopback with AI explicitly forced to demo passed: labelled and unlabelled output, missing consent, unknown keys, cross-origin requests, incorrect content type, oversized bodies and no-store headers. The temporary server was stopped afterwards.
-- Live success, refusals, malformed/unsupported output, errors and timeout behavior were tested with mocked fetch only. No billable request, hosted database access or real clinical data was used. Actual live connectivity/model access is unverified.
-- No dependencies, shared environment files, database schemas, existing transfer routes, UI or coordination code were changed. The sole voice change is the type-only compatibility fix above. No worktrees, delegation, commits or pushes were made for this task.
+- `src/features/handover/provider.ts`
+- `tests/handover-provider.test.ts`, `tests/handover-route.test.ts`
+- `.env.example`, `README.md`, `docs/agent-ai.md`, `docs/agent-voice.md`
+- `relay-agent-kit/00-CONTRACT.md`, `01-AI-HANDOVER.md`, `02-VOICE.md`, `04-INTEGRATION.md`
+
+Provider tests retain deadline, response-size, consent, quotation and error protections while using Groq choices envelopes. Added cases cover normalized modes/default models, strict request shape, rejected legacy credentials, multiple/absent choices, invalid finish reasons, refusal/tool calls and malformed content. Route tests retain origin/body/consent/cache coverage; missing configuration now means missing Groq key, while blank model configuration succeeds using the default.
+
+## Migration verification — 2026-12-05
+
+- `npm test`: 294 tests passed across 12 files (including unchanged voice tests).
+- `npm run lint`, `npm run typecheck`, and `npm run build`: passed sequentially after tests.
+- `git diff --check`: passed.
+- Preservation checks confirmed the fixed system prompt, handover service/validation/body/errors/route, voice runtime/tests, package files, and database environment settings are unchanged.
+- Searched the entire tracked repository for provider references. No obsolete provider dependency remains. `OPENAI_API_KEY` appears only in regression tests proving rejection; `openai/gpt-oss-*`, Groq `/openai/v1` paths, and the voice compatibility comment are intentional.
+- All external provider calls in automated tests were mocked. No live requests, credit consumption, new dependencies, delegation, worktrees, commits, or pushes. No real `.env.local` credentials were read, printed, or edited by task commands.
+- No remaining build/test blockers. Live Groq credentials, model access, rate limits and extraction quality remain unverified; manual testing must use explicitly confirmed fictional data and the live configuration above. This migration does not establish readiness for clinical use.

@@ -7,12 +7,14 @@ The partial implementation already supplied audio/transcript schemas, sanitized 
 Use local, ignored `.env.local` or your server's secret configuration:
 
 ```dotenv
-RELAY_VOICE_MODE=demo
 GROQ_API_KEY=
+RELAY_AI_MODE=demo
+RELAY_HANDOVER_MODEL=openai/gpt-oss-20b
+RELAY_VOICE_MODE=demo
 RELAY_TRANSCRIPTION_MODEL=whisper-large-v3
 ```
 
-To enable live transcription, supply your Groq API key and explicitly set `RELAY_VOICE_MODE=live`. Restart the server after configuration changes. Never use a `NEXT_PUBLIC_` prefix for this key. `OPENAI_API_KEY` is used separately by the AI handover feature and is not a voice credential. No dependencies were added.
+To enable live transcription, supply your Groq API key and explicitly set `RELAY_VOICE_MODE=live`. Restart the server after configuration changes. Never use a `NEXT_PUBLIC_` prefix for this key. Handover and voice share this single `GROQ_API_KEY`. Handover uses `openai/gpt-oss-20b` through Groq Chat Completions (`https://api.groq.com/openai/v1/chat/completions`); enable it independently with `RELAY_AI_MODE=live`. Set both modes to `live` only when explicitly enabling both external features. See [handover configuration](agent-ai.md). No dependencies were added.
 
 The server uses native `fetch` and multipart `FormData` with fields `file`, `model`, and `response_format=json`, posting to `https://api.groq.com/openai/v1/audio/transcriptions`. The default model is `whisper-large-v3`. The browser receives neither credentials nor provider configuration. The submitted filename is replaced with a generic recording filename before forwarding. Redirects are rejected; requests are not automatically retried. See [Groq speech-to-text documentation](https://console.groq.com/docs/speech-to-text). Free-tier availability and quotas depend on the Groq account; rate limits return a sanitized failure, never a fictional substitute.
 
