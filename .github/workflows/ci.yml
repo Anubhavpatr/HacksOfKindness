@@ -47,6 +47,10 @@ jobs:
           npm run db:migrate
           docker compose exec -T postgres psql -U relay -d relay -v ON_ERROR_STOP=1 -c 'SELECT id, reference, status, created_at, updated_at FROM relay.transfers LIMIT 0;'
           test "$(docker compose exec -T postgres psql -U relay -d relay -Atc "SELECT count(*) FROM relay.transfers WHERE id = '00000000-0000-4000-8000-000000000001' AND reference = 'SYNTHETIC-CI-MIGRATION-CHECK' AND status = 'draft';")" = "1"
+      - name: Verify transfer persistence in rollback-only transactions
+        run: npm run test:integration
+        env:
+          RELAY_LOCAL_DB_TESTS: "1"
       - name: Verify production HTTP and database recovery
         shell: bash
         run: |
@@ -75,6 +79,7 @@ jobs:
           }
           probe 200 connected
           curl --fail --silent http://localhost:3000/ > /tmp/relay-page.html
+          RELAY_LOCAL_DB_TESTS=1 npm run test:smoke
           docker compose stop postgres
           probe 503 disconnected
           npm run db:up

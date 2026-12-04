@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 const stages = [
   {
     number: "01",
@@ -39,12 +41,13 @@ export default function Home() {
             <p className="mt-8 max-w-lg text-base leading-7 text-[#4b6256] sm:text-lg">
               Exploring a simpler way for rural healthcare teams to coordinate patient transfers — from the first handover to the next team in care.
             </p>
+            <Link href="/transfers" prefetch={false} className="mt-8 inline-block rounded-lg bg-[#183f33] px-6 py-3 font-semibold text-white">Open transfer drafts <span aria-hidden="true">→</span></Link>
           </div>
           <aside className="rounded-2xl bg-[#183f33] p-8 text-[#f5f6ee] sm:p-10" aria-labelledby="foundation-title">
             <span aria-hidden="true" className="text-4xl text-[#c3db94]">↗</span>
             <h2 id="foundation-title" className="mt-8 text-2xl font-medium tracking-tight">A foundation for better handovers.</h2>
             <p className="mt-4 text-sm leading-6 text-[#d3e1d5]">
-              This early prototype establishes the technical foundation. Transfer coordination, clinical tools, and hospital integrations are not available yet.
+              Create and edit synthetic handover drafts in this local prototype. Transfer coordination, clinical tools, and hospital integrations are not available yet.
             </p>
             <p className="mt-8 border-t border-[#638573] pt-5 text-xs font-medium uppercase tracking-widest text-[#c3db94]">Built around human decisions</p>
           </aside>
