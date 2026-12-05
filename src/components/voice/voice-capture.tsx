@@ -13,13 +13,18 @@ import {
   transcribeResponseSchema, transcriptSchema,
 } from "@/features/voice/validation";
 
-type VoiceCaptureProps = { onTranscript: (text: string) => void; disabled?: boolean; capability?: AiCapability };
+type VoiceCaptureProps = {
+  onTranscript: (text: string) => void;
+  onRefreshSetup?: () => void;
+  disabled?: boolean;
+  capability?: AiCapability;
+};
 const buttonBase = "rounded-lg border px-4 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2";
 const buttonClass = `${buttonBase} border-[#a8bdae] bg-white`;
 const primaryClass = `${buttonBase} border-[#183f33] bg-[#183f33] text-white`;
 const formatTime = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 
-export function VoiceCapture({ onTranscript, disabled = false, capability = "misconfigured" }: VoiceCaptureProps) {
+export function VoiceCapture({ onTranscript, onRefreshSetup, disabled = false, capability = "misconfigured" }: VoiceCaptureProps) {
   const id = useId();
   const recorder = useRef<VoiceRecorder | null>(null);
   const upload = useRef<AbortController | null>(null);
@@ -186,6 +191,16 @@ export function VoiceCapture({ onTranscript, disabled = false, capability = "mis
         <p className="mt-2 text-sm leading-6">Record or select fictional audio, preview it, then review the transcript. Nothing is saved automatically.</p>
       </div>
       <CapabilityNotice capability={capability} feature="voice" />
+      {capability !== "live_configured" && (
+        <div className="space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm leading-6 text-amber-950">
+          <p className="font-semibold">Transcription needs server setup</p>
+          <p>{capability === "demo"
+            ? "This server is in demo mode, so it cannot transcribe your audio. Confirming fictional content alone does not enable transcription."
+            : "This server's live transcription configuration is incomplete. Your audio can still be previewed locally."}</p>
+          <p>Privately configure <code>GROQ_API_KEY</code>, <code>RELAY_VOICE_MODE=live</code> and <code>RELAY_TRANSCRIPTION_MODEL=whisper-large-v3</code> in the server environment or <code>.env.local</code>. Restart the intended server, then refresh its status here. Never enter the key in this page.</p>
+          {onRefreshSetup && <button type="button" className={buttonClass} disabled={locked} onClick={onRefreshSetup}>Refresh server status</button>}
+        </div>
+      )}
       <fieldset disabled={disabled || busy || selecting} className="space-y-4 rounded-xl border border-[#d8e1d9] bg-white p-4">
         <legend className="px-2 text-sm font-semibold">1. Record audio or upload audio</legend>
         <p className="text-sm">Microphone limit: 90 seconds. All audio: 8 MiB maximum. Recording and preview stay local until you explicitly transcribe.</p>
@@ -231,7 +246,18 @@ export function VoiceCapture({ onTranscript, disabled = false, capability = "mis
             I confirm this audio contains only fictional synthetic content, with no real patient information.
           </label>
           <p className="text-xs leading-5">Transcribe audio sends the selected audio to Groq. Local recording, file selection and playback do not send audio externally.</p>
-          <button type="button" className={primaryClass} disabled={locked || capability !== "live_configured" || !confirmed} onClick={() => void transcribe()}>{busy ? "Transcribing…" : "Transcribe audio"}</button>
+          <p id={`${id}-transcribe-help`} role="status" className="text-sm font-medium">
+            {capability !== "live_configured"
+              ? capability === "demo" ? "Transcription unavailable: this server is in demo mode. Complete the server setup above."
+                : "Transcription unavailable: complete the server setup above."
+              : disabled ? "Finish the current transfer action before transcribing."
+                : selecting ? "Wait for audio file validation to finish."
+                  : state !== "idle" ? "Finish or cancel recording before transcribing."
+                : !confirmed ? "Check the fictional-content confirmation above to enable Transcribe audio."
+                  : busy ? "Transcription is in progress."
+                    : "Ready to transcribe. This action sends the selected audio to Groq."}
+          </p>
+          <button type="button" className={primaryClass} aria-describedby={`${id}-transcribe-help`} disabled={locked || capability !== "live_configured" || !confirmed} onClick={() => void transcribe()}>{busy ? "Transcribing…" : "Transcribe audio"}</button>
         </div>
       )}
       {(busy || selecting) && <div className="flex flex-wrap items-center gap-3" role="status">

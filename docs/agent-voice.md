@@ -70,7 +70,7 @@ node scripts/check-ai-config.mjs --production
 npm start -- --port 3004
 ```
 
-Open the exact port you launched and reload New transfer. Verify the **rendered live-configured indicator** there before expecting transcription. A diagnostic run cannot change an existing server's environment. If live configuration cannot be made ready, local preview plus the explicitly fictional sample provides a transparent demo path.
+Open the exact port you launched and reload New transfer. Verify the **rendered live-configured indicator** there before expecting transcription. If audio is already selected, **Refresh server status** requests fresh server capability props while preserving local audio, reviewed text and unsaved handover notes. The message next to Transcribe audio explains whether configuration, consent or an active operation is blocking it. A diagnostic run cannot change an existing server's environment. If live configuration cannot be made ready, local preview plus the explicitly fictional sample provides a transparent demo path.
 
 ## Verification and remaining manual checks
 
