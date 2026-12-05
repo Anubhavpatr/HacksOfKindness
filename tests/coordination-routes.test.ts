@@ -1,0 +1,22 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+vi.mock("server-only",()=>({}));
+vi.mock("@/features/coordination/service",()=>({listCoordinationTransfers:vi.fn(),getCoordinationDetail:vi.fn(),approveTransfer:vi.fn(),respondToTask:vi.fn()}));
+import * as service from "@/features/coordination/service";
+import { GET as list } from "@/app/api/coordination/route";
+import { GET as get } from "@/app/api/coordination/[id]/route";
+import { POST as approve } from "@/app/api/coordination/[id]/approve/route";
+import { POST as respond } from "@/app/api/coordination/[id]/tasks/[role]/route";
+import { CoordinationError } from "@/features/coordination/errors";
+const id="00000000-0000-4000-8000-000000000001";
+const context={params:Promise.resolve({id,role:"nursing"})};
+const request=(input:unknown)=>new Request("http://127.0.0.1/api/coordination",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(input)});
+const handover={identification:null,situation:"Fictional review.",background:null,assessment:null,recommendation:"Sending clinician requests review."};
+const input={expectedDraft:{sendingFacility:"Demo Rural Hospital",receivingFacility:"Demo Regional Medical Centre",rawHandover:"Fictional saved draft.",updatedAt:"2026-12-05T01:00:00.000Z"},handover,reviewConfirmed:true};
+const detail={id,reference:"TR-fixture",status:"coordinating",sendingFacility:input.expectedDraft.sendingFacility,receivingFacility:input.expectedDraft.receivingFacility,updatedAt:input.expectedDraft.updatedAt,approvedAt:input.expectedDraft.updatedAt,handover,tasks:[{role:"nursing",status:"pending",respondedAt:null}],events:[]};
+beforeEach(()=>{vi.resetAllMocks();vi.mocked(service.listCoordinationTransfers).mockResolvedValue({transfers:[]});vi.mocked(service.getCoordinationDetail).mockResolvedValue(detail as never);vi.mocked(service.approveTransfer).mockResolvedValue(detail as never);vi.mocked(service.respondToTask).mockResolvedValue(detail as never);});
+describe("coordination routes",()=>{
+ it("serializes exact service results and no-store headers",async()=>{for(const response of [await list(),await get(request({}),context),await approve(request(input),context),await respond(request({decision:"accepted"}),context)]){expect(response.status).toBe(200);expect(response.headers.get("cache-control")).toBe("no-store");const body=await response.json();expect(body).toEqual("transfers" in body?{transfers:[]}:detail);expect(body).not.toHaveProperty("rawHandover");}expect(service.approveTransfer).toHaveBeenCalledWith(id,input);expect(service.respondToTask).toHaveBeenCalledWith(id,"nursing",{decision:"accepted"});});
+ it("rejects invalid IDs and roles before calling services",async()=>{expect((await get(request({}),{params:Promise.resolve({id:"bad"})})).status).toBe(400);expect((await respond(request({decision:"accepted"}),{params:Promise.resolve({id,role:"admin"})})).status).toBe(400);expect(service.getCoordinationDetail).not.toHaveBeenCalled();expect(service.respondToTask).not.toHaveBeenCalled();});
+ it("rejects unreviewed approval and extra decision keys",async()=>{expect((await approve(request({...input,reviewConfirmed:false}),context)).status).toBe(400);expect((await respond(request({decision:"accepted",extra:true}),context)).status).toBe(400);expect(service.approveTransfer).not.toHaveBeenCalled();expect(service.respondToTask).not.toHaveBeenCalled();});
+ it.each(["not_found","conflict","unavailable"] as const)("maps %s errors without details",async code=>{vi.mocked(service.getCoordinationDetail).mockRejectedValue(new CoordinationError(code));const response=await get(request({}),context);expect(response.status).toBe({not_found:404,conflict:409,unavailable:503}[code]);expect(Object.keys(await response.json())).toEqual(["error"]);});
+});

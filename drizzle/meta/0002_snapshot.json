@@ -1,0 +1,410 @@
+{
+  "id": "f6bcd136-6c3b-459f-be8a-17f56dec93de",
+  "prevId": "5dea2091-d165-49cd-ba5d-27a56cd381da",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "relay.approved_handover": {
+      "name": "approved_handover",
+      "schema": "relay",
+      "columns": {
+        "transfer_id": {
+          "name": "transfer_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "handover": {
+          "name": "handover",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "approved_at": {
+          "name": "approved_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "approved_handover_transfer_id_transfers_id_fk": {
+          "name": "approved_handover_transfer_id_transfers_id_fk",
+          "tableFrom": "approved_handover",
+          "tableTo": "transfers",
+          "schemaTo": "relay",
+          "columnsFrom": [
+            "transfer_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "approved_handover_object_check": {
+          "name": "approved_handover_object_check",
+          "value": "jsonb_typeof(\"relay\".\"approved_handover\".\"handover\") = 'object'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "relay.transfer_events": {
+      "name": "transfer_events",
+      "schema": "relay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "transfer_id": {
+          "name": "transfer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "type": {
+          "name": "type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "transfer_events_timeline_idx": {
+          "name": "transfer_events_timeline_idx",
+          "columns": [
+            {
+              "expression": "transfer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "transfer_events_transition_unique": {
+          "name": "transfer_events_transition_unique",
+          "columns": [
+            {
+              "expression": "transfer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "type",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"relay\".\"transfer_events\".\"role\" IS NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "transfer_events_decision_unique": {
+          "name": "transfer_events_decision_unique",
+          "columns": [
+            {
+              "expression": "transfer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "role",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"relay\".\"transfer_events\".\"role\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "transfer_events_transfer_id_transfers_id_fk": {
+          "name": "transfer_events_transfer_id_transfers_id_fk",
+          "tableFrom": "transfer_events",
+          "tableTo": "transfers",
+          "schemaTo": "relay",
+          "columnsFrom": [
+            "transfer_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "transfer_events_type_check": {
+          "name": "transfer_events_type_check",
+          "value": "\"relay\".\"transfer_events\".\"type\" IN ('approved', 'task_accepted', 'task_declined', 'ready')"
+        },
+        "transfer_events_role_check": {
+          "name": "transfer_events_role_check",
+          "value": "(\"relay\".\"transfer_events\".\"type\" IN ('approved', 'ready') AND \"relay\".\"transfer_events\".\"role\" IS NULL) OR (\"relay\".\"transfer_events\".\"type\" IN ('task_accepted', 'task_declined') AND \"relay\".\"transfer_events\".\"role\" IS NOT NULL AND \"relay\".\"transfer_events\".\"role\" IN ('specialist', 'transport', 'nursing'))"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "relay.transfer_tasks": {
+      "name": "transfer_tasks",
+      "schema": "relay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "transfer_id": {
+          "name": "transfer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "responded_at": {
+          "name": "responded_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "transfer_tasks_transfer_role_unique": {
+          "name": "transfer_tasks_transfer_role_unique",
+          "columns": [
+            {
+              "expression": "transfer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "role",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "transfer_tasks_transfer_id_transfers_id_fk": {
+          "name": "transfer_tasks_transfer_id_transfers_id_fk",
+          "tableFrom": "transfer_tasks",
+          "tableTo": "transfers",
+          "schemaTo": "relay",
+          "columnsFrom": [
+            "transfer_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "transfer_tasks_role_check": {
+          "name": "transfer_tasks_role_check",
+          "value": "\"relay\".\"transfer_tasks\".\"role\" IN ('specialist', 'transport', 'nursing')"
+        },
+        "transfer_tasks_status_check": {
+          "name": "transfer_tasks_status_check",
+          "value": "\"relay\".\"transfer_tasks\".\"status\" IN ('pending', 'accepted', 'declined')"
+        },
+        "transfer_tasks_response_check": {
+          "name": "transfer_tasks_response_check",
+          "value": "(\"relay\".\"transfer_tasks\".\"status\" = 'pending' AND \"relay\".\"transfer_tasks\".\"responded_at\" IS NULL) OR (\"relay\".\"transfer_tasks\".\"status\" IN ('accepted', 'declined') AND \"relay\".\"transfer_tasks\".\"responded_at\" IS NOT NULL)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "relay.transfers": {
+      "name": "transfers",
+      "schema": "relay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "reference": {
+          "name": "reference",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'draft'"
+        },
+        "sending_facility": {
+          "name": "sending_facility",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "receiving_facility": {
+          "name": "receiving_facility",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "raw_handover": {
+          "name": "raw_handover",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "transfers_status_updated_idx": {
+          "name": "transfers_status_updated_idx",
+          "columns": [
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "updated_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "transfers_reference_unique": {
+          "name": "transfers_reference_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "reference"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {},
+  "schemas": {
+    "relay": "relay"
+  },
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "views": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}

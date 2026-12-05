@@ -15,6 +15,13 @@
       "when": 1796423442769,
       "tag": "0001_curious_dazzler",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796428662069,
+      "tag": "0002_glamorous_lyja",
+      "breakpoints": true
     }
   ]
 }
