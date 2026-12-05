@@ -221,7 +221,13 @@ export function VoiceCapture({ onTranscript, disabled = false, capability = "mis
           <audio ref={preview} controls preload="metadata" aria-label="Preview selected audio" className="w-full" />
           <p className="text-xs text-[#4b6256]">To replace this audio, record again or choose another file above.</p>
           <label className="flex items-start gap-2 text-sm leading-6">
-            <input type="checkbox" checked={confirmed} disabled={locked || capability !== "live_configured"} onChange={(event) => setConfirmed(event.target.checked)} className="mt-1.5" />
+            <input
+              type="checkbox"
+              checked={confirmed}
+              disabled={locked}
+              onChange={(event) => setConfirmed(event.target.checked)}
+              className="mt-1.5"
+            />
             I confirm this audio contains only fictional synthetic content, with no real patient information.
           </label>
           <p className="text-xs leading-5">Transcribe audio sends the selected audio to Groq. Local recording, file selection and playback do not send audio externally.</p>
