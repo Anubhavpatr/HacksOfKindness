@@ -1,4 +1,5 @@
 import "server-only";
+import { isCrossOriginWrite } from "@/features/http/origin";
 import { BodyReadError, readBoundedText } from "./body";
 import { CoordinationError, COORDINATION_ERROR_STATUS } from "./errors";
 import { approvalRequestSchema, coordinationIdSchema, decisionRequestSchema, MAX_APPROVAL_BYTES, MAX_DECISION_BYTES, roleSchema } from "./validation";
@@ -13,8 +14,7 @@ export function requireRole(role: string) {
   return parsed.data;
 }
 async function readJson(request: Request, limit: number): Promise<unknown> {
-  const origin = request.headers.get("origin");
-  if ((origin !== null && origin !== new URL(request.url).origin) || request.headers.get("sec-fetch-site") === "cross-site") throw new CoordinationError("cross_origin");
+  if (isCrossOriginWrite(request)) throw new CoordinationError("cross_origin");
   if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") throw new CoordinationError("unsupported_type");
   const length = request.headers.get("content-length");
   if (length !== null && !/^\d+$/.test(length)) throw new CoordinationError("invalid_json");

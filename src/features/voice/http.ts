@@ -1,4 +1,5 @@
 import "server-only";
+import { isCrossOriginWrite } from "@/features/http/origin";
 import { readVoiceBody, VoiceBodyError } from "./body";
 import { VOICE_ERROR_STATUS, VoiceError } from "./errors";
 import {
@@ -39,8 +40,7 @@ async function readBoundedBody(request: Request): Promise<Uint8Array<ArrayBuffer
 }
 
 export async function readTranscribeInput(request: Request): Promise<TranscribeForm> {
-  const origin = request.headers.get("origin");
-  if ((origin !== null && origin !== new URL(request.url).origin) || request.headers.get("sec-fetch-site") === "cross-site") {
+  if (isCrossOriginWrite(request)) {
     throw new RequestError(403, "Cross-origin writes are not allowed.");
   }
   if (!isMultipart(request)) {

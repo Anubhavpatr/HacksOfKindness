@@ -1,4 +1,5 @@
 import "server-only";
+import { isCrossOriginWrite } from "@/features/http/origin";
 import { TransferError } from "./errors";
 import { draftInputSchema, getDraftFieldErrors, transferIdSchema } from "./validation";
 
@@ -14,8 +15,7 @@ export function requireTransferId(id: string): string {
 }
 
 export async function readDraftInput(request: Request) {
-  const origin = request.headers.get("origin");
-  if ((origin && origin !== new URL(request.url).origin) || request.headers.get("sec-fetch-site") === "cross-site") {
+  if (isCrossOriginWrite(request)) {
     throw new RequestError(403, "Cross-origin writes are not allowed.");
   }
   if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {

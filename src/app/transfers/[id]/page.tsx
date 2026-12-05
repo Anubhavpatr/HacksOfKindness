@@ -3,7 +3,6 @@ import { notFound } from "next/navigation";
 import { getDraft } from "@/features/transfers/service";
 import { TransferError } from "@/features/transfers/errors";
 import { TransferForm } from "@/components/transfers/transfer-form";
-import { TransferTime } from "@/components/transfers/transfer-time";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,7 +16,7 @@ export default async function TransferDetailPage({ params }: { params: Promise<{
   });
   const legacy = draft.sendingFacility === null || draft.receivingFacility === null || draft.rawHandover === null;
   return (
-    <div className="max-w-3xl">
+    <div>
       <Link href="/transfers" prefetch={false} className="text-sm underline underline-offset-4">← Back to drafts</Link>
       <div className="mb-8 mt-6">
         <div className="flex flex-wrap items-center gap-3">
@@ -25,7 +24,7 @@ export default async function TransferDetailPage({ params }: { params: Promise<{
           <span className="rounded-full bg-[#e3edda] px-3 py-1 text-xs font-semibold">Draft</span>
         </div>
         <p className="mt-4 break-all font-mono text-sm">{draft.reference}</p>
-        <p className="mt-3 text-xs text-[#4b6256]">Last saved <TransferTime value={draft.updatedAt} /></p>
+
         {legacy && <div className="mt-5 rounded-xl border border-[#bccfc1] p-4 text-sm leading-6">
           <p className="font-semibold">This legacy draft has missing information.</p>
           <ul className="mt-2 list-inside list-disc">
