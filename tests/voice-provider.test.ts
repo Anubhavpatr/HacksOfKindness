@@ -69,12 +69,22 @@ describe("transcribeAudio provider call", () => {
     expect(url).toBe("https://api.groq.com/openai/v1/audio/transcriptions");
     expect(init.method).toBe("POST");
     expect(init.headers.Authorization).toBe("Bearer sk-test-secret-value");
+    expect(Object.keys(init.headers)).toEqual(["Authorization"]);
     expect(init.cache).toBe("no-store");
     expect(init.redirect).toBe("error");
     const form = init.body as FormData;
     expect(form.get("model")).toBe("whisper-large-v3");
     expect(form.get("response_format")).toBe("json");
     expect((form.get("file") as File).name).toBe("recording.webm");
+  });
+
+  it("does not forward identifying upload filenames", async () => {
+    const file = new File(["synthetic audio"], "fictional-identifier-DEMO-001.M4A", { type: "audio/mp4" });
+    const fetchImpl = vi.fn().mockResolvedValue(jsonResponse({ text: "Fictional transcript." }));
+    await transcribeAudio(file, live, fetchImpl);
+    const form = fetchImpl.mock.calls[0][1].body as FormData;
+    expect((form.get("file") as File).name).toBe("recording.m4a");
+    expect((form.get("file") as File).type).toBe("audio/mp4");
   });
 
   it("maps a timeout abort to a sanitized timeout error", async () => {

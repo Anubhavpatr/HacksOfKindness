@@ -27,13 +27,19 @@ If the container already exists, inspect/reuse the intended instance. Do not del
 ## Demonstrate the workflow
 
 1. Choose **New transfer**, then **Fill fictional example**, or enter fictional notes and facilities manually.
-2. Optionally open **Voice recording or fictional sample**. A reviewed transcript replaces existing notes only after confirmation; it never automatically saves.
+2. Optionally open **Record audio, upload audio or use a fictional sample**. A reviewed transcript replaces existing notes only after confirmation; it never automatically saves.
 3. Save the draft. Confirm fictional content and **Generate ISBAR**, or use **Review latest saved version manually**. Demo extraction is explicitly labelled as not AI-generated.
 4. Review/edit all five sections. Situation and recommendation are required. Check the human review confirmation and **Approve for simulated coordination**.
 5. Open the three demo recipient portals in separate tabs and explicitly accept. Doctor detail updates every two seconds while visible. All three accepted produces simulated readiness.
 6. On another transfer, decline one task. Detail shows blocked and remains coordinating. Terminal decisions cannot be changed.
 
 See [complete demo setup, architecture, checks and limitations](docs/demo.md).
+
+## Audio input
+
+Record up to 90 seconds or choose **Upload audio file** for WebM, Ogg, MP4/M4A, MP3 or WAV (nonempty, 8 MiB maximum). Selected file duration is not checked. Preview and remove/replace audio locally in demo, live-configured or misconfigured mode. File selection never uploads automatically. Live transcription requires fictional-data confirmation and **Transcribe audio**; reviewed text is replaced only after confirmation. **Use transcript** is the only action that offers text to the handover editor, which still requires explicit saving. The fictional sample contains all five ISBAR sections and is never described as extracted from audio.
+
+See the [voice lifecycle, format validation and exact server restart instructions](docs/agent-voice.md).
 
 ## Environment
 
@@ -128,11 +134,11 @@ RELAY_AI_MODE=demo RELAY_VOICE_MODE=demo npm run dev -- --port 3004
 RELAY_AI_MODE=demo RELAY_VOICE_MODE=demo npm start -- --port 3004
 ```
 
-Demo voice disables actual recording/transcription controls and offers the explicitly fictional sample and manual entry. Demo ISBAR remains deterministic labelled extraction, visibly not AI-generated. Misconfigured modes gate unavailable provider actions while preserving existing notes and manual review. Live failures do not change modes or substitute demo output. Recognized safe errors distinguish local configuration, key/model authorization, rate limits, rejected audio/request, network/server failures, timeout, malformed output and empty transcription. Provider HTTP failures retain the existing 502 mapping; provider timeouts remain 504, local configuration remains 503, and request validation mappings remain unchanged. Only whitelisted application error messages are displayed; raw upstream content and exception causes are discarded. Requests are not automatically retried.
+Demo voice permits local recording, audio file selection and preview. External transcription is disabled; the explicitly fictional sample and manual entry remain available. Demo ISBAR remains deterministic labelled extraction, visibly not AI-generated. Misconfigured modes gate unavailable provider actions while preserving existing notes and manual review. Live failures do not change modes or substitute demo output. Recognized safe errors distinguish local configuration, key/model authorization, rate limits, rejected audio/request, network/server failures, timeout, malformed output and empty transcription. Provider HTTP failures retain the existing 502 mapping; provider timeouts remain 504, local configuration remains 503, and request validation mappings remain unchanged. Only whitelisted application error messages are displayed; raw upstream content and exception causes are discarded. Requests are not automatically retried.
 
 Manual live checklist (unverified until actually performed):
 
-1. Configure live voice, restart the intended server, and verify its live-configured indicator. Open New transfer, record a short fictional handover, stop and preview it, confirm synthetic content, then explicitly Transcribe recording.
+1. Configure live voice, restart the intended server, and verify its live-configured indicator. Open New transfer, record a short fictional handover, stop and preview it, confirm synthetic content, then explicitly Transcribe audio.
 2. Verify a real transcript is returned; review/correct it, then Use transcript. Confirm replacement if notes already exist. Save the fictional draft.
 3. With live handover enabled, confirm synthetic saved notes and Generate ISBAR. Verify “AI extraction — review required” and compare all fields with the saved source; exact source-quotation validation still applies to generated output.
 4. Correct fields manually, re-confirm human review, and approve only by explicit action. Test recipient decisions separately. Physical microphone compatibility and live Groq access are not established by local configuration checks or mocked automated tests.

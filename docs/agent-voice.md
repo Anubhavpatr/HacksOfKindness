@@ -1,97 +1,46 @@
-# Voice capture and Groq transcription (contract B)
+# Voice capture and Groq transcription
 
-The partial implementation already supplied audio/transcript schemas, sanitized error messages, a multipart endpoint, provider tests, and demo refusal. These are retained. The completed implementation adds `VoiceCapture`, a recording lifecycle controller, strict multipart field checks, runtime service validation, bounded upload/provider response reads, and Groq transcription. It does not integrate the transfer form, coordination, or dashboard.
+Relay supports microphone capture, audio file selection, local preview and human transcript review inside TransferForm. Only **Use transcript** offers reviewed text to the handover editor. Existing handover notes require a second replacement confirmation. No action automatically saves a draft, generates ISBAR or approves coordination.
 
-## Configuration
+## Local input and external transcription
 
-Use local, ignored `.env.local` or your server's secret configuration:
+Microphone capture and file preview work independently of Groq configuration:
 
-```dotenv
-GROQ_API_KEY=
-RELAY_AI_MODE=demo
-RELAY_HANDOVER_MODEL=openai/gpt-oss-20b
-RELAY_VOICE_MODE=demo
-RELAY_TRANSCRIPTION_MODEL=whisper-large-v3
-```
+- **demo**: record or select audio locally; external transcription is disabled. The explicitly fictional sample and manual entry remain available.
+- **misconfigured**: local input remains available; external transcription is disabled with server configuration guidance.
+- **live_configured**: transcription requires a separate fictional-data confirmation and **Transcribe audio** action. This status does not verify the credential, model access, connectivity or quota.
 
-To enable live transcription, supply your Groq API key and explicitly set `RELAY_VOICE_MODE=live`. Restart the server after configuration changes. Never use a `NEXT_PUBLIC_` prefix for this key. Handover and voice share this single `GROQ_API_KEY`. Handover uses `openai/gpt-oss-20b` through Groq Chat Completions (`https://api.groq.com/openai/v1/chat/completions`); enable it independently with `RELAY_AI_MODE=live`. Set both modes to `live` only when explicitly enabling both external features. See [handover configuration](agent-ai.md). No dependencies were added.
+Audio selection never uploads automatically. Consent resets when a different file or completed recording replaces the selection. Replacement asks for confirmation; invalid files, failed recordings and cancellation preserve the previous selection and reviewed text. Remove audio releases its preview without removing transcript text. Obsolete object URLs are revoked on replacement, removal and unmount.
 
-The server uses native `fetch` and multipart `FormData` with fields `file`, `model`, and `response_format=json`, posting to `https://api.groq.com/openai/v1/audio/transcriptions`. The default model is `whisper-large-v3`. The browser receives neither credentials nor provider configuration. The submitted filename is replaced with a generic recording filename before forwarding. Redirects are rejected; requests are not automatically retried. See [Groq speech-to-text documentation](https://console.groq.com/docs/speech-to-text). Free-tier availability and quotas depend on the Groq account; rate limits return a sanitized failure, never a fictional substitute.
+Audio stays in memory: Relay does not persist it in the database, filesystem or browser storage. Live transcription sends audio to Groq; this is not a promise about provider retention. Use fictional synthetic content only.
 
-## API and limits
+## Recording state machine
 
-`POST /api/handover/transcribe` accepts exactly one `audio` file and one `syntheticConfirmed` field equal to the string `"true"`. It requires multipart/form-data, rejects mismatched Origin and cross-site fetches, and enforces the actual streamed request size before multipart parsing.
+`VoiceRecorder` owns the microphone and uses `idle → requesting → recording → stopping → idle`. It requests permission only after Start recording. Stop immediately enters **Finalizing recording**, disables repeated stops and waits for the browser's final `dataavailable` followed by `stop` before building a File. A five-second finalization deadline prevents indefinite waiting. Permission requests have a 30-second UI deadline; browsers cannot abort the permission prompt, so any late stream is immediately stopped.
 
-- Audio: nonempty, maximum 8 MiB; total request: maximum 9 MiB.
-- Accepted MIME/extension pairs: WebM, Ogg, MP4/M4A, MP3/MPEG, WAV. Codec parameters are normalized. Invalid extensions, path separators, control characters, and filenames over 255 characters are rejected. Metadata validation is not a media decoder; malformed audio is rejected by the provider.
-- Recording: maximum 90 seconds in the browser. The endpoint enforces byte limits, not media duration, and does not add a media decoding dependency.
-- Upload read deadline: 30 seconds. Provider deadline: 30 seconds including response reading. Provider JSON body: maximum 64 KiB.
-- Successful response: `{ "transcript": "reviewable text", "mode": "ai" }`. Transcript is trimmed, nonblank, at most 6,000 characters; it is never truncated.
-- Every response uses `Cache-Control: no-store`. Errors contain only `{ "error": "sanitized message" }`: 400 invalid input/consent, 403 cross-origin, 408 upload timeout, 413 size, 415 media/content type, 502 invalid or failed provider output, 503 missing configuration/demo, 504 provider timeout.
+Recording stops automatically at 90 seconds. The accumulated file must be nonempty and no larger than 8 MiB. Permission denial/dismissal, missing/busy/disconnected microphones, unsupported APIs/formats, construction/start/recording failures and missing final events produce actionable upload/manual alternatives. Generation identifiers discard obsolete events after cancellation, retry, disabled/capability transitions and unmount. Every completion/error/cancellation removes handlers and track listeners, clears timers and releases every microphone track.
 
-Default/demo mode makes no external call and returns 503 for recording uploads. It does not pretend to transcribe audio. The separately labelled fictional sample is loaded entirely in the browser. Live failures preserve existing review text and manual entry. Audio is held in memory only; Relay does not write it to files, a database, browser storage, or logs. In live mode audio is sent to Groq; this does not imply a provider retention guarantee.
+The recorder probes WebM/Opus, Ogg/Opus and MP4 with `MediaRecorder.isTypeSupported` when available, then tries the browser default if explicit construction is unavailable. The actual recorder MIME and nonempty chunk MIME types must establish one supported container. Conflicting, unknown or unsupported output is rejected rather than relabelled. Filename extensions follow that actual container. No conversion or FFmpeg service is used. See [MediaRecorder event ordering](https://developer.mozilla.org/en-US/docs/Web/API/MediaRecorder/stop_event), [format negotiation](https://developer.mozilla.org/en-US/docs/Web/API/MediaRecorder/isTypeSupported_static) and [Groq supported audio formats](https://console.groq.com/docs/speech-to-text).
 
-## Component and lifecycle
+## File selection and review
 
-```tsx
-import { VoiceCapture } from "@/components/voice/voice-capture";
+The accessible **Upload audio file** input accepts the existing WebM, Ogg, MP4/M4A, MP3/MPEG and WAV MIME/extension pairs through the shared audioFileSchema. Nonempty files, the 8 MiB cap and safe matching filenames are required. Selected file duration is **not** validated; the 90-second limit applies to microphone capture only.
 
-<VoiceCapture onTranscript={(reviewedText) => {
-  // Integration must obtain confirmation before replacing existing notes.
-}} disabled={false} />
-```
+For empty or generic browser MIME metadata, the client reads at most 4 KiB to identify an allowed container header, then requires a matching allowed extension and revalidates the normalized File. A filename alone is insufficient. Unsupported explicit MIME metadata, unidentifiable bytes, arbitrary EBML/Matroska and mismatched extensions are rejected. Header inspection establishes a container, not full decodability; the browser preview/provider can still reject malformed media. The endpoint independently validates the submitted File and consent.
 
-`onTranscript` is called only by the explicit **Use transcript** action. It is not called on recording, transcription completion, sample loading, or editing. The component is exported independently; integration into the transfer workflow remains deferred under contract D.
+The editable transcript labels manual entry, actual AI transcription, a fictional sample or human-edited text. Loading a sample over nonblank text requires confirmation. Transcribing over nonblank text requires confirmation before the request; failure/cancellation preserves it. Text is never silently concatenated or truncated. The canonical fictional sample is LABELLED_DEMO_NOTES, shared with FICTIONAL_SAMPLE_TRANSCRIPT and containing all five labelled ISBAR sections. It is explicitly unrelated to any recording.
 
-Microphone permission is requested only after **Start recording**. Browser support requires a secure context (HTTPS or loopback), `getUserMedia`, `MediaRecorder`, and one supported WebM/Opus, Ogg/Opus, or MP4 recording type. Unsupported browsers and denied permissions retain manual entry. Actual codec support varies by browser/device; no browser-name assumptions are used.
+## Preserved API and provider contract
 
-Stop creates an in-memory preview. Upload requires a separate synthetic-data checkbox and **Transcribe recording** action. Starting another recording resets consent. Cancel discards audio, aborts an upload, and preserves review text. Disabling/unmounting releases microphone tracks, cancels outstanding capture/upload work, and ignores late permission results. Object URLs are revoked when their audio is replaced or the component unmounts. A client deadline prevents indefinite upload UI waits. All controls use native keyboard-accessible elements and labelled status/error messages.
+`POST /api/handover/transcribe` accepts multipart fields `audio: File` and `syntheticConfirmed: "true"`, exactly once each, with no extra fields. Success remains `{ "transcript": "reviewable text", "mode": "ai" }`.
 
-## Verification
+The server uses native server-only fetch with the shared GROQ_API_KEY, posting to `https://api.groq.com/openai/v1/audio/transcriptions`. Multipart fields are `file`, `model` (default whisper-large-v3) and `response_format=json`; fetch supplies the Content-Type boundary. User filenames are replaced with recording plus a validated extension before forwarding.
 
-Automated tests mock all external API calls. Provider tests verify endpoint, model, authorization, multipart fields, timeout (including stalled bodies), bounded responses, output validation, status handling, and sanitized errors. Endpoint tests cover strict fields/consent, request and audio limits, MIME/filename rejection, origin checks, demo/missing configuration, stalled uploads, and the unchanged JSON contract. Recorder tests cover permission timing, supported formats, 90-second stop, 8 MiB discard, cancellation, late permission results, errors/retry, and track cleanup.
+Preserved protections: consent and configuration enforcement, origin checks, 9 MiB streamed request cap, 8 MiB audio cap, 30-second upload deadline, 30-second provider deadline including body reading, 64 KiB provider response cap, nonblank transcript up to 6,000 characters, no-store responses, sanitized classified errors, rejected redirects, no automatic retries and no fictional fallback. Demo/misconfigured backend requests fail closed even if the UI is bypassed.
 
-Browser smoke checks use a temporary local page mounting the standalone component, mocked `MediaRecorder`/permission APIs, and intercepted transcription responses. The page is removed after verification; it is not a product route. Physical microphone/device compatibility and live Groq quota/credentials require an explicit manual check; automated verification never sends audio to Groq.
+## Live demonstration setup
 
-Manual browser checklist:
-
-1. On loopback, mount the component; verify the microphone is off until Start recording.
-2. Deny permission; enter text manually and use it. Retry after allowing permission.
-3. Record, stop, preview, confirm synthetic content, and transcribe with a configured account using only fictional audio. Correct text, then explicitly Use transcript.
-4. Record for 90 seconds; verify automatic stop and microphone release. Cancel during recording and during transcription. Disable/unmount during a permission prompt; granting permission later must immediately release the tracks.
-5. In demo mode, uploading returns the configuration message. Load the explicitly labelled fictional sample and verify it causes no provider request and no callback until Use transcript.
-6. Simulate a provider error/offline connection; verify review text survives, retry works, and manual entry is available. Check keyboard operation and narrow screens.
-
-Verified on 2026-12-05: `npm test` (12 suites, 258 tests), `npm run lint`, `npm run typecheck`, and `npm run build` passed sequentially. Mocked Chromium smoke checks passed for sample/callback gating, recording/consent, correction, 503 fallback, cancelled uploads, invalid demo responses, permission denial, disabled/unmount cleanup, object URL revocation, and a 390px viewport. The production endpoint returned no-store JSON errors with 503 in forced demo mode and 400 for false consent. No live Groq requests were made. No remaining automated-check blockers; physical microphone behavior and live account configuration were not verified.
-
-## Live readiness and configuration troubleshooting
-
-The UI reports only **demo**, **live configured**, or **misconfigured** from runtime server configuration. “Live configured” means the mode and required nonblank key are locally present. It does not prove credential validity, model access, Groq connectivity or account quota. No provider call is made to determine this status. Dynamic new/edit draft pages pass minimal safe statuses into VoiceCapture and ISBAR review; no credential metadata or raw environment values reach the browser.
-
-Run the secret-safe diagnostic from the repository:
-
-```bash
-node scripts/check-ai-config.mjs                # matches next dev loading
-node scripts/check-ai-config.mjs --production   # matches next start loading
-```
-
-It uses Next's installed `@next/env` loader and the same configuration policy as the actual providers. It prints only normalized modes, safe model names, local readiness, a key-present boolean, and names of inherited overrides. It does not print credentials, prefixes, lengths, database URLs or file contents and never calls Groq. It describes a **new process**; it cannot inspect the environment of an already-running server. Ports 3000 and 3004 may belong to processes started with different settings. Restart the intended server after changing configuration, then reload the page.
-
-Bash exports override `.env.local`, including an exported empty `GROQ_API_KEY`. Persistent demo-mode exports intentionally disable external requests. If your intended configuration is already stored in ignored `.env.local`, remove stale shell overrides before checking and launching:
-
-```bash
-unset GROQ_API_KEY
-unset RELAY_AI_MODE
-unset RELAY_VOICE_MODE
-unset RELAY_HANDOVER_MODEL
-unset RELAY_TRANSCRIPTION_MODEL
-node scripts/check-ai-config.mjs
-npm run dev -- --port 3004
-```
-
-Use these unsets only when `.env.local` or another intended Next environment file supplies the values. If secrets are deliberately supplied by your deployment environment, preserve those intended settings. Never paste a real key into browser controls, logs, agent prompts or tracked files.
-
-Keep `.env.example` in demo mode. For optional manual live testing, configure ignored server environment values as follows (replace the placeholder privately; do not commit it):
+Keep .env.example in demo mode. Privately provide these values in ignored server configuration; do not overwrite an existing .env.local:
 
 ```dotenv
 GROQ_API_KEY=YOUR_PRIVATE_GROQ_KEY
@@ -101,21 +50,30 @@ RELAY_VOICE_MODE=live
 RELAY_TRANSCRIPTION_MODEL=whisper-large-v3
 ```
 
-Both features share the server-only key and can be enabled independently. Do not use `NEXT_PUBLIC_` for any provider credential. ISBAR posts to `https://api.groq.com/openai/v1/chat/completions`; voice posts multipart audio to `https://api.groq.com/openai/v1/audio/transcriptions`. Default models remain unchanged. Model overrides require provider support; the local diagnostic does not verify that support.
+Never expose keys in browser controls, tracked files, logs or NEXT_PUBLIC_ variables. Run `node scripts/check-ai-config.mjs` for development loading or add `--production` for next start. This secret-safe diagnostic describes a **new process**, not an already running server. Its shellOverrides list contains names only. Shell exports, including an empty key or an old demo mode, override Next environment files.
 
-For automated/demo verification, use temporary command-scoped settings, which leave your shell's key and live settings untouched:
+If the intended configuration is already in .env.local, launch from a shell with those stale overrides removed:
 
 ```bash
-RELAY_AI_MODE=demo RELAY_VOICE_MODE=demo npm run dev -- --port 3004
-# Or, after a build:
-RELAY_AI_MODE=demo RELAY_VOICE_MODE=demo npm start -- --port 3004
+unset GROQ_API_KEY RELAY_AI_MODE RELAY_VOICE_MODE
+unset RELAY_HANDOVER_MODEL RELAY_TRANSCRIPTION_MODEL
+node scripts/check-ai-config.mjs
+# Stop the intended old server with Ctrl-C in its own terminal, then:
+npm run dev -- --port 3000
 ```
 
-Demo voice disables actual recording/transcription controls and offers the explicitly fictional sample and manual entry. Demo ISBAR remains deterministic labelled extraction, visibly not AI-generated. Misconfigured modes gate unavailable provider actions while preserving existing notes and manual review. Live failures do not change modes or substitute demo output. Recognized safe errors distinguish local configuration, key/model authorization, rate limits, rejected audio/request, network/server failures, timeout, malformed output and empty transcription. Provider HTTP failures retain the existing 502 mapping; provider timeouts remain 504, local configuration remains 503, and request validation mappings remain unchanged. Only whitelisted application error messages are displayed; raw upstream content and exception causes are discarded. Requests are not automatically retried.
+Preserve intentional deployment-provided variables instead of unsetting them. Do not terminate unrelated servers. When retaining the existing dev server in the same checkout, use a dedicated production instance after building:
 
-Manual live checklist (unverified until actually performed):
+```bash
+NEXT_TELEMETRY_DISABLED=1 npm run build
+node scripts/check-ai-config.mjs --production
+npm start -- --port 3004
+```
 
-1. Configure live voice, restart the intended server, and verify its live-configured indicator. Open New transfer, record a short fictional handover, stop and preview it, confirm synthetic content, then explicitly Transcribe recording.
-2. Verify a real transcript is returned; review/correct it, then Use transcript. Confirm replacement if notes already exist. Save the fictional draft.
-3. With live handover enabled, confirm synthetic saved notes and Generate ISBAR. Verify “AI extraction — review required” and compare all fields with the saved source; exact source-quotation validation still applies to generated output.
-4. Correct fields manually, re-confirm human review, and approve only by explicit action. Test recipient decisions separately. Physical microphone compatibility and live Groq access are not established by local configuration checks or mocked automated tests.
+Open the exact port you launched and reload New transfer. Verify the **rendered live-configured indicator** there before expecting transcription. A diagnostic run cannot change an existing server's environment. If live configuration cannot be made ready, local preview plus the explicitly fictional sample provides a transparent demo path.
+
+## Verification and remaining manual checks
+
+Automated provider/endpoint tests mock all Groq traffic. Recorder regressions cover asynchronous final chunks, repeated actions, finalization/permission deadlines, cancellation in every phase, late permission grants, disconnects, cleanup, default-format fallback, Chrome/Edge WebM, Ogg and Safari-compatible MP4 cases. File tests cover every accepted container, ambiguous MIME recovery, invalid metadata/headers/names, empty/oversized files and exact size boundaries. Canonical sample tests prove all five demo-extracted sections remain supported by the source.
+
+Before a live demonstration, manually verify microphone permission, actual recording/playback and a real consented transcription on the intended device/browser. Then review/correct the result, Use transcript, confirm replacement if necessary, save explicitly and separately test ISBAR generation. Test a denied permission and an unavailable provider so the upload/manual/sample alternatives are familiar. Physical microphone behavior and real Groq access are not established by mocked tests or configuration status.

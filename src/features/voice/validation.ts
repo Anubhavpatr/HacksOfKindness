@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { LABELLED_DEMO_NOTES } from "../workspace/demo";
 
 // Contract B limits. The audio cap is the file itself; the request cap leaves
 // room for multipart boundaries and the small text fields.
@@ -20,7 +21,7 @@ export const ACCEPTED_AUDIO_TYPES = [
 
 export type AcceptedAudioType = (typeof ACCEPTED_AUDIO_TYPES)[number];
 
-const ACCEPTED_EXTENSIONS: Record<AcceptedAudioType, readonly string[]> = {
+export const ACCEPTED_EXTENSIONS: Record<AcceptedAudioType, readonly string[]> = {
   "audio/webm": [".webm"],
   "audio/ogg": [".ogg", ".oga", ".opus"],
   "audio/mp4": [".mp4", ".m4a"],
@@ -28,6 +29,8 @@ const ACCEPTED_EXTENSIONS: Record<AcceptedAudioType, readonly string[]> = {
   "audio/wav": [".wav"],
   "audio/x-wav": [".wav"],
 };
+
+export const AUDIO_FILE_ACCEPT = [...ACCEPTED_AUDIO_TYPES, ...new Set(Object.values(ACCEPTED_EXTENSIONS).flat())].join(",");
 
 // Browsers may append codec parameters, e.g. "audio/webm;codecs=opus".
 export function normalizeAudioType(value: string): string {
@@ -44,7 +47,7 @@ export function hasAcceptedExtension(name: string, type: string): boolean {
       [...name].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) return false;
   const lower = name.trim().toLowerCase();
   return ACCEPTED_EXTENSIONS[normalizeAudioType(type) as AcceptedAudioType].some((extension) =>
-    lower.endsWith(extension),
+    lower.endsWith(extension) && lower.slice(0, -extension.length).trim().length > 0,
   );
 }
 
@@ -53,8 +56,8 @@ export const syntheticConfirmationSchema = z.literal("true", {
 });
 
 export const audioFileSchema = z
-  .instanceof(File, { error: "Attach a recorded audio file." })
-  .refine((file) => file.size > 0, "The recording is empty. Record again.")
+  .instanceof(File, { error: "Attach an audio file." })
+  .refine((file) => file.size > 0, "The audio file is empty. Record again or choose another file.")
   .refine((file) => file.size <= MAX_AUDIO_BYTES, "The recording must be 8 MiB or smaller.")
   .refine(
     (file) => isAcceptedAudioType(file.type),
@@ -89,5 +92,4 @@ export type TranscribeResponse = z.infer<typeof transcribeResponseSchema>;
 
 // Explicitly fictional text for the demo button. It is never presented as the
 // result of transcribing a real recording.
-export const FICTIONAL_SAMPLE_TRANSCRIPT =
-  "DEMO CASE 02. Fictional voice note. The sending clinician requests specialist assessment for a synthetic adult patient. No real observations, identifiers or treatments are included in this sample.";
+export const FICTIONAL_SAMPLE_TRANSCRIPT = LABELLED_DEMO_NOTES;

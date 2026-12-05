@@ -1,10 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { extractDemoHandover } from "../src/features/handover/demo";
 import { findUnsupportedSections } from "../src/features/handover/validation";
+import { FICTIONAL_SAMPLE_TRANSCRIPT } from "../src/features/voice/validation";
+import { LABELLED_DEMO_NOTES } from "../src/features/workspace/demo";
 
 const empty = { identification: null, situation: null, background: null, assessment: null, recommendation: null };
 
 describe("deterministic demo extraction", () => {
+  it("uses one fictional voice/workspace sample with all five supported sections", () => {
+    expect(FICTIONAL_SAMPLE_TRANSCRIPT).toBe(LABELLED_DEMO_NOTES);
+    const result = extractDemoHandover(FICTIONAL_SAMPLE_TRANSCRIPT);
+    expect(Object.values(result).every((section) => typeof section === "string" && section.length > 0)).toBe(true);
+    expect(findUnsupportedSections(result, FICTIONAL_SAMPLE_TRANSCRIPT)).toEqual([]);
+  });
   it("extracts only the contents of explicitly labelled ISBAR lines", () => {
     const text = "Identification: DEMO CASE 01.\nSituation: Fictional review request.\nBackground: Not supplied.\nAssessment: Observations not supplied.\nRecommendation: Sending clinician requests specialist assessment.";
     const result = extractDemoHandover(text);

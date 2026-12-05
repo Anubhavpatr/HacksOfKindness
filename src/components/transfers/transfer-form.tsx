@@ -222,7 +222,7 @@ export function TransferForm({ draft, capabilities }: { draft?: TransferDraft; c
       </fieldset>
       <p role="status" className="text-sm font-medium text-[#305846]">{message}</p>
     </form>
-    <details className="rounded-xl border border-[#d8e1d9] bg-white/50 p-4"><summary className="cursor-pointer font-semibold">Voice recording or fictional sample</summary><div className="mt-4"><VoiceCapture capability={capabilities.voice} disabled={busy || uncertain} onTranscript={transcript => {
+    <details className="rounded-xl border border-[#d8e1d9] bg-white/50 p-4"><summary className="cursor-pointer font-semibold">Record audio, upload audio or use a fictional sample</summary><div className="mt-4"><VoiceCapture capability={capabilities.voice} disabled={busy || uncertain || coordinationLink} onTranscript={transcript => {
       const confirmed = !values.rawHandover.trim() || window.confirm("Replace the existing handover notes with this reviewed transcript? Nothing will be saved automatically.");
       const next = replaceTranscript(values.rawHandover, transcript, confirmed);
       if (confirmed) { setValues({ ...values, rawHandover: next }); setMessage("Transcript placed in unsaved notes. Review and save when ready."); }
