@@ -96,26 +96,26 @@ describe("transcribeAudio provider call", () => {
     await expectVoiceError(transcribeAudio(audio(), live, fetchImpl), "provider_failed");
   });
 
-  it.each([400, 401, 403, 404, 422])("maps provider status %i to a rejection", async (status) => {
+  it.each([400, 401, 403, 404, 422])("classifies provider status %i rejection safely", async (status) => {
     const fetchImpl = vi.fn().mockResolvedValue(jsonResponse({ error: { message: "bad key sk-test-secret-value" } }, status));
-    await expectVoiceError(transcribeAudio(audio(), live, fetchImpl), "provider_rejected");
+    await expectVoiceError(transcribeAudio(audio(), live, fetchImpl), [401, 403, 404].includes(status) ? "provider_credentials" : "provider_audio");
   });
 
-  it.each([429, 500, 503])("maps provider status %i to a retryable failure", async (status) => {
+  it.each([429, 500, 503])("classifies provider status %i without automatic retry", async (status) => {
     const fetchImpl = vi.fn().mockResolvedValue(jsonResponse({ error: "upstream" }, status));
-    await expectVoiceError(transcribeAudio(audio(), live, fetchImpl), "provider_failed");
+    await expectVoiceError(transcribeAudio(audio(), live, fetchImpl), status === 429 ? "provider_rate_limit" : "provider_failed");
   });
 
   it("rejects a non-JSON provider response", async () => {
     const fetchImpl = vi.fn().mockResolvedValue(new Response("<html>gateway</html>", { status: 200 }));
-    await expectVoiceError(transcribeAudio(audio(), live, fetchImpl), "provider_failed");
+    await expectVoiceError(transcribeAudio(audio(), live, fetchImpl), "invalid_output");
   });
 
   it.each([{}, { text: "" }, { text: "   " }, { text: 42 }, { text: null }])(
     "rejects an empty or malformed transcript (%j)",
     async (body) => {
       const fetchImpl = vi.fn().mockResolvedValue(jsonResponse(body));
-      await expectVoiceError(transcribeAudio(audio(), live, fetchImpl), "empty_transcript");
+      await expectVoiceError(transcribeAudio(audio(), live, fetchImpl), typeof (body as {text?:unknown}).text === "string" ? "empty_transcript" : "invalid_output");
     },
   );
 

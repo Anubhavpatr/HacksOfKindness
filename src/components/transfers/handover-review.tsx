@@ -1,16 +1,19 @@
 "use client";
+import type { AiCapability } from "@/features/ai/contracts";
+import { CapabilityNotice } from "@/components/ai/capability-notice";
 import { ISBAR_KEYS, ISBAR_LABELS, type IsbarKey } from "@/features/handover/validation";
 import { approvalPayload, isDirty, savedSnapshot, snapshotKey, type Workspace } from "@/features/workspace/state";
 export const actionClass = "rounded-lg border border-[#a8bdae] bg-white px-4 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50";
-type Props = { state: Workspace; busy: boolean; generating: boolean; consent: boolean; onConsent: (value: boolean) => void; onGenerate: () => void; onCancel: () => void; onBind: () => void; onField: (key: IsbarKey, value: string) => void; onConfirm: (value: boolean) => void; onApprove: () => void };
-export function HandoverReview({ state, busy, generating, consent, onConsent, onGenerate, onCancel, onBind, onField, onConfirm, onApprove }: Props) {
+type Props = { capability: AiCapability; state: Workspace; busy: boolean; generating: boolean; consent: boolean; onConsent: (value: boolean) => void; onGenerate: () => void; onCancel: () => void; onBind: () => void; onField: (key: IsbarKey, value: string) => void; onConfirm: (value: boolean) => void; onApprove: () => void };
+export function HandoverReview({ capability, state, busy, generating, consent, onConsent, onGenerate, onCancel, onBind, onField, onConfirm, onApprove }: Props) {
   const available = !!savedSnapshot(state.saved) && !isDirty(state);
   const stale = state.reviewKey !== snapshotKey(state.saved) || !available;
   return <section aria-labelledby="review-title" className="mt-10 space-y-5 border-t border-[#d8e1d9] pt-8">
     <div><p className="text-xs font-semibold uppercase tracking-widest text-[#476655]">02 / Review the handover</p><h2 id="review-title" className="mt-2 text-2xl font-semibold">Structure, check, then approve</h2><p className="mt-3 text-sm leading-6 text-[#4b6256]">Use the saved source. Correct all five sections yourself; situation and the sending clinician’s request are required.</p></div>
+    <CapabilityNotice capability={capability} feature="handover" />
     {!available && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Save a complete draft with no unsaved changes before generating or approving.</p>}
-    <label className="flex items-start gap-3 text-sm"><input type="checkbox" checked={consent} disabled={busy || !available} onChange={event=>onConsent(event.target.checked)} className="mt-1" />I confirm these saved notes contain only fictional synthetic information. Live extraction sends these notes to Groq.</label>
-    <div className="flex flex-wrap gap-3"><button type="button" className={actionClass} disabled={busy || !available || !consent} onClick={onGenerate}>{generating ? "Generating…" : "Generate ISBAR"}</button>{generating && <button type="button" className={actionClass} onClick={onCancel}>Cancel generation</button>}<button type="button" className={actionClass} disabled={busy || !available} onClick={onBind}>Review latest saved version manually</button></div>
+    <label className="flex items-start gap-3 text-sm"><input type="checkbox" checked={consent} disabled={busy || !available || capability === "misconfigured"} onChange={event=>onConsent(event.target.checked)} className="mt-1" />I confirm these saved notes contain only fictional synthetic information. Live extraction sends these notes to Groq.</label>
+    <div className="flex flex-wrap gap-3"><button type="button" className={actionClass} disabled={busy || !available || !consent || capability === "misconfigured"} onClick={onGenerate}>{generating ? "Generating…" : "Generate ISBAR"}</button>{generating && <button type="button" className={actionClass} onClick={onCancel}>Cancel generation</button>}<button type="button" className={actionClass} disabled={busy || !available} onClick={onBind}>Review latest saved version manually</button></div>
     <p className="text-sm font-semibold">{state.mode}</p>
     {stale && <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">Review is not linked to the latest saved draft. Fields are preserved. Generate ISBAR or select “Review latest saved version manually”, then review again.</p>}
     <div className="grid items-start gap-6 lg:grid-cols-2">

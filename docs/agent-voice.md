@@ -63,3 +63,59 @@ Manual browser checklist:
 6. Simulate a provider error/offline connection; verify review text survives, retry works, and manual entry is available. Check keyboard operation and narrow screens.
 
 Verified on 2026-12-05: `npm test` (12 suites, 258 tests), `npm run lint`, `npm run typecheck`, and `npm run build` passed sequentially. Mocked Chromium smoke checks passed for sample/callback gating, recording/consent, correction, 503 fallback, cancelled uploads, invalid demo responses, permission denial, disabled/unmount cleanup, object URL revocation, and a 390px viewport. The production endpoint returned no-store JSON errors with 503 in forced demo mode and 400 for false consent. No live Groq requests were made. No remaining automated-check blockers; physical microphone behavior and live account configuration were not verified.
+
+## Live readiness and configuration troubleshooting
+
+The UI reports only **demo**, **live configured**, or **misconfigured** from runtime server configuration. “Live configured” means the mode and required nonblank key are locally present. It does not prove credential validity, model access, Groq connectivity or account quota. No provider call is made to determine this status. Dynamic new/edit draft pages pass minimal safe statuses into VoiceCapture and ISBAR review; no credential metadata or raw environment values reach the browser.
+
+Run the secret-safe diagnostic from the repository:
+
+```bash
+node scripts/check-ai-config.mjs                # matches next dev loading
+node scripts/check-ai-config.mjs --production   # matches next start loading
+```
+
+It uses Next's installed `@next/env` loader and the same configuration policy as the actual providers. It prints only normalized modes, safe model names, local readiness, a key-present boolean, and names of inherited overrides. It does not print credentials, prefixes, lengths, database URLs or file contents and never calls Groq. It describes a **new process**; it cannot inspect the environment of an already-running server. Ports 3000 and 3004 may belong to processes started with different settings. Restart the intended server after changing configuration, then reload the page.
+
+Bash exports override `.env.local`, including an exported empty `GROQ_API_KEY`. Persistent demo-mode exports intentionally disable external requests. If your intended configuration is already stored in ignored `.env.local`, remove stale shell overrides before checking and launching:
+
+```bash
+unset GROQ_API_KEY
+unset RELAY_AI_MODE
+unset RELAY_VOICE_MODE
+unset RELAY_HANDOVER_MODEL
+unset RELAY_TRANSCRIPTION_MODEL
+node scripts/check-ai-config.mjs
+npm run dev -- --port 3004
+```
+
+Use these unsets only when `.env.local` or another intended Next environment file supplies the values. If secrets are deliberately supplied by your deployment environment, preserve those intended settings. Never paste a real key into browser controls, logs, agent prompts or tracked files.
+
+Keep `.env.example` in demo mode. For optional manual live testing, configure ignored server environment values as follows (replace the placeholder privately; do not commit it):
+
+```dotenv
+GROQ_API_KEY=YOUR_PRIVATE_GROQ_KEY
+RELAY_AI_MODE=live
+RELAY_HANDOVER_MODEL=openai/gpt-oss-20b
+RELAY_VOICE_MODE=live
+RELAY_TRANSCRIPTION_MODEL=whisper-large-v3
+```
+
+Both features share the server-only key and can be enabled independently. Do not use `NEXT_PUBLIC_` for any provider credential. ISBAR posts to `https://api.groq.com/openai/v1/chat/completions`; voice posts multipart audio to `https://api.groq.com/openai/v1/audio/transcriptions`. Default models remain unchanged. Model overrides require provider support; the local diagnostic does not verify that support.
+
+For automated/demo verification, use temporary command-scoped settings, which leave your shell's key and live settings untouched:
+
+```bash
+RELAY_AI_MODE=demo RELAY_VOICE_MODE=demo npm run dev -- --port 3004
+# Or, after a build:
+RELAY_AI_MODE=demo RELAY_VOICE_MODE=demo npm start -- --port 3004
+```
+
+Demo voice disables actual recording/transcription controls and offers the explicitly fictional sample and manual entry. Demo ISBAR remains deterministic labelled extraction, visibly not AI-generated. Misconfigured modes gate unavailable provider actions while preserving existing notes and manual review. Live failures do not change modes or substitute demo output. Recognized safe errors distinguish local configuration, key/model authorization, rate limits, rejected audio/request, network/server failures, timeout, malformed output and empty transcription. Provider HTTP failures retain the existing 502 mapping; provider timeouts remain 504, local configuration remains 503, and request validation mappings remain unchanged. Only whitelisted application error messages are displayed; raw upstream content and exception causes are discarded. Requests are not automatically retried.
+
+Manual live checklist (unverified until actually performed):
+
+1. Configure live voice, restart the intended server, and verify its live-configured indicator. Open New transfer, record a short fictional handover, stop and preview it, confirm synthetic content, then explicitly Transcribe recording.
+2. Verify a real transcript is returned; review/correct it, then Use transcript. Confirm replacement if notes already exist. Save the fictional draft.
+3. With live handover enabled, confirm synthetic saved notes and Generate ISBAR. Verify “AI extraction — review required” and compare all fields with the saved source; exact source-quotation validation still applies to generated output.
+4. Correct fields manually, re-confirm human review, and approve only by explicit action. Test recipient decisions separately. Physical microphone compatibility and live Groq access are not established by local configuration checks or mocked automated tests.

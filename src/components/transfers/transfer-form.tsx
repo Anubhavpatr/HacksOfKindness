@@ -13,9 +13,11 @@ import { ApiError, requestJson, draftResponseSchema, detailResponseSchema, struc
 import { LABELLED_DEMO_NOTES } from "@/features/workspace/demo";
 import { TransferTime } from "./transfer-time";
 import Link from "next/link";
+import { HANDOVER_ERROR_MESSAGES } from "@/features/handover/errors";
+import type { AiCapabilities } from "@/features/ai/contracts";
 import type { TransferDraft } from "@/features/transfers/service";
 
-export function TransferForm({ draft }: { draft?: TransferDraft }) {
+export function TransferForm({ draft, capabilities }: { draft?: TransferDraft; capabilities: AiCapabilities }) {
   const router = useRouter();
   const [state, dispatch] = useReducer(workspaceReducer, draft, initialWorkspace);
   const [previousProp, setPreviousProp] = useState(draft);
@@ -111,15 +113,15 @@ export function TransferForm({ draft }: { draft?: TransferDraft }) {
 
   async function generate() {
     const snapshot = savedSnapshot(state.saved);
-    if (!snapshot || isDirty(state) || !consent || generation.current || mutation.current) return;
+    if (capabilities.handover === "misconfigured" || !snapshot || isDirty(state) || !consent || generation.current || mutation.current) return;
     const controller = new AbortController(); generation.current = controller;
     setGenerating(true); setError("");
     const timer = setTimeout(() => controller.abort(), 40000);
     try {
-      const result = await requestJson("/api/handover/structure", structureResponseSchema, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rawHandover: snapshot.rawHandover, syntheticConfirmed: true }), signal: controller.signal });
+      const result = await requestJson("/api/handover/structure", structureResponseSchema, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rawHandover: snapshot.rawHandover, syntheticConfirmed: true }), signal: controller.signal }, HANDOVER_ERROR_MESSAGES);
       if (generation.current === controller && mounted.current) dispatch({ type: "generated", revision: state.revision, ...result });
-    } catch {
-      if (generation.current === controller && mounted.current) setError("ISBAR generation did not finish. Your reviewed fields are preserved; you can enter them manually.");
+    } catch (error) {
+      if (generation.current === controller && mounted.current) setError(error instanceof ApiError ? error.message : "ISBAR generation did not finish. Your reviewed fields are preserved; you can enter them manually.");
     } finally { clearTimeout(timer); if (generation.current === controller) { generation.current = null; if (mounted.current) setGenerating(false); } }
   }
 
@@ -220,14 +222,14 @@ export function TransferForm({ draft }: { draft?: TransferDraft }) {
       </fieldset>
       <p role="status" className="text-sm font-medium text-[#305846]">{message}</p>
     </form>
-    <details className="rounded-xl border border-[#d8e1d9] bg-white/50 p-4"><summary className="cursor-pointer font-semibold">Voice recording or fictional sample</summary><div className="mt-4"><VoiceCapture disabled={busy || uncertain} onTranscript={transcript => {
+    <details className="rounded-xl border border-[#d8e1d9] bg-white/50 p-4"><summary className="cursor-pointer font-semibold">Voice recording or fictional sample</summary><div className="mt-4"><VoiceCapture capability={capabilities.voice} disabled={busy || uncertain} onTranscript={transcript => {
       const confirmed = !values.rawHandover.trim() || window.confirm("Replace the existing handover notes with this reviewed transcript? Nothing will be saved automatically.");
       const next = replaceTranscript(values.rawHandover, transcript, confirmed);
       if (confirmed) { setValues({ ...values, rawHandover: next }); setMessage("Transcript placed in unsaved notes. Review and save when ready."); }
     }} /></div></details>
     {state.saved && <>
       <div className="flex flex-wrap items-center gap-4"><button type="button" disabled={busy} className={actionClass} onClick={() => void checkServerState()}>{checking ? "Checking…" : "Retrieve latest server state"}</button>{coordinationLink && <Link href={`/coordination/${state.saved.id}`} className="font-semibold underline">Open existing coordination</Link>}{uncertain && <p role="alert" className="text-sm text-amber-900">Approval outcome needs verification. Do not resubmit yet.</p>}</div>
-      <HandoverReview state={state} busy={busy || uncertain || coordinationLink} generating={generating} consent={consent} onConsent={setConsent} onGenerate={() => void generate()} onCancel={() => { generation.current?.abort(); generation.current = null; setGenerating(false); }} onBind={() => dispatch({ type: "bind" })} onField={(key,value) => dispatch({ type: "section", key, value })} onConfirm={value => dispatch({ type: "confirm", value })} onApprove={() => void approve()} />
+      <HandoverReview capability={capabilities.handover} state={state} busy={busy || uncertain || coordinationLink} generating={generating} consent={consent} onConsent={setConsent} onGenerate={() => void generate()} onCancel={() => { generation.current?.abort(); generation.current = null; setGenerating(false); }} onBind={() => dispatch({ type: "bind" })} onField={(key,value) => dispatch({ type: "section", key, value })} onConfirm={value => dispatch({ type: "confirm", value })} onApprove={() => void approve()} />
     </>}
     </div>
   );

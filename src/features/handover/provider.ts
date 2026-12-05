@@ -1,4 +1,5 @@
 import "server-only";
+import { readGroqConfig } from "@/features/ai/config.mjs";
 import { z } from "zod";
 import { readBoundedText } from "./body";
 import { HandoverError } from "./errors";
@@ -6,16 +7,10 @@ import { ISBAR_KEYS, findUnsupportedSections, parseIsbar, structureRequestSchema
 
 type Environment = Record<string, string | undefined>;
 export type HandoverConfig = { mode: "demo" } | { mode: "live"; apiKey: string; model: string };
-const DEFAULT_MODEL = "openai/gpt-oss-20b";
 
 export function getHandoverConfig(env: Environment): HandoverConfig {
-  const mode = (env.RELAY_AI_MODE ?? "demo").trim().toLowerCase();
-  if (mode === "demo") return { mode: "demo" };
-  if (mode !== "live") throw new HandoverError("not_configured");
-  const apiKey = env.GROQ_API_KEY?.trim();
-  if (!apiKey) throw new HandoverError("not_configured");
-  const model = env.RELAY_HANDOVER_MODEL?.trim() || DEFAULT_MODEL;
-  return { mode, apiKey, model };
+  try { return readGroqConfig(env, "handover"); }
+  catch { throw new HandoverError("not_configured"); }
 }
 
 const INSTRUCTIONS = `Organise a fictional synthetic handover into ISBAR using extraction only.
@@ -97,7 +92,10 @@ export async function extractLiveHandover(
     if (!response.ok) {
       // Do not read or expose provider error bodies, which can echo source text.
       void response.body?.cancel().catch(() => {});
-      throw new HandoverError("provider_failed");
+      const code = [401, 403, 404].includes(response.status) ? "provider_credentials"
+        : response.status === 429 ? "provider_rate_limit"
+        : [400, 422].includes(response.status) ? "provider_rejected" : "provider_failed";
+      throw new HandoverError(code);
     }
     let payload: unknown;
     try {

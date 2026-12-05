@@ -1,15 +1,19 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import { safeErrorMessage } from "@/features/ai/error-message";
+import { VOICE_ERROR_MESSAGES } from "@/features/voice/errors";
+import type { AiCapability } from "@/features/ai/contracts";
+import { CapabilityNotice } from "@/components/ai/capability-notice";
 import { VoiceRecorder, type RecordingState } from "@/features/voice/recorder";
 import {
   FICTIONAL_SAMPLE_TRANSCRIPT, MAX_TRANSCRIPT_CHARS, transcribeResponseSchema, transcriptSchema,
 } from "@/features/voice/validation";
 
-type VoiceCaptureProps = { onTranscript: (text: string) => void; disabled?: boolean };
+type VoiceCaptureProps = { onTranscript: (text: string) => void; disabled?: boolean; capability?: AiCapability };
 const buttonClass = "rounded-lg border border-[#a8bdae] bg-white px-4 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2";
 
-export function VoiceCapture({ onTranscript, disabled = false }: VoiceCaptureProps) {
+export function VoiceCapture({ onTranscript, disabled = false, capability = "misconfigured" }: VoiceCaptureProps) {
   const id = useId();
   const recorder = useRef<VoiceRecorder | null>(null);
   const upload = useRef<AbortController | null>(null);
@@ -40,7 +44,7 @@ export function VoiceCapture({ onTranscript, disabled = false }: VoiceCapturePro
       upload.current?.abort();
       upload.current = null;
     };
-  }, [disabled]);
+  }, [disabled, capability]);
 
   useEffect(() => {
     const audio = preview.current;
@@ -62,7 +66,7 @@ export function VoiceCapture({ onTranscript, disabled = false }: VoiceCapturePro
   }
 
   function start() {
-    if (disabled || busy || state !== "idle") return;
+    if (capability !== "live_configured" || disabled || busy || state !== "idle") return;
     setRecording(null);
     setConfirmed(false);
     setError("");
@@ -71,7 +75,7 @@ export function VoiceCapture({ onTranscript, disabled = false }: VoiceCapturePro
   }
 
   async function transcribe() {
-    if (!recording || !confirmed || disabled || upload.current || state !== "idle") return;
+    if (capability !== "live_configured" || !recording || !confirmed || disabled || upload.current || state !== "idle") return;
     const controller = new AbortController();
     upload.current = controller;
     setBusy(true);
@@ -95,7 +99,8 @@ export function VoiceCapture({ onTranscript, disabled = false }: VoiceCapturePro
           503: "Live transcription is not configured. Use manual entry or load the fictional sample.",
           504: "Transcription took too long. Retry or use manual entry.",
         };
-        setError(messages[response.status] ?? "Transcription failed. Your text is unchanged. Retry or use manual entry.");
+        const message = await safeErrorMessage(response, VOICE_ERROR_MESSAGES, messages[response.status] ?? "Transcription failed. Your text is unchanged. Retry or use manual entry.");
+        if (upload.current === controller) setError(message);
         return;
       }
       const result = transcribeResponseSchema.safeParse(await response.json());
@@ -115,13 +120,14 @@ export function VoiceCapture({ onTranscript, disabled = false }: VoiceCapturePro
   return (
     <section aria-labelledby={`${id}-title`} className="space-y-4 rounded-xl border border-[#a8bdae] p-5">
       <h2 id={`${id}-title`} className="text-lg font-semibold">Voice capture — synthetic demo only</h2>
+      <CapabilityNotice capability={capability} feature="voice" />
       <p className="text-sm">Use fictional content only. Record up to 90 seconds (8 MiB maximum). You can also type manually below.</p>
       <p role="status" aria-live="polite" className="text-sm font-medium">
         {busy ? "Transcribing…" : state === "requesting" ? "Waiting for microphone permission…" : state === "recording" ? "Recording… Stops automatically at 90 seconds." : recording ? "Recording ready for preview." : "Microphone off."}
       </p>
       {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
       <div className="flex flex-wrap gap-3">
-        <button type="button" className={buttonClass} disabled={disabled || busy || state !== "idle"} onClick={start}>Start recording</button>
+        <button type="button" className={buttonClass} disabled={disabled || capability !== "live_configured" || busy || state !== "idle"} onClick={start}>Start recording</button>
         <button type="button" className={buttonClass} disabled={disabled || state !== "recording"} onClick={() => recorder.current?.stop()}>Stop recording</button>
         <button type="button" className={buttonClass} disabled={disabled || (!recording && state === "idle" && !busy)} onClick={cancel}>Cancel recording</button>
       </div>
@@ -133,7 +139,7 @@ export function VoiceCapture({ onTranscript, disabled = false }: VoiceCapturePro
             I confirm this recording contains only fictional synthetic content, with no real patient information.
           </label>
           <p className="text-xs">Transcribe recording sends this audio to Groq when live mode is configured. Recording alone does not upload audio.</p>
-          <button type="button" className={buttonClass} disabled={disabled || busy || !confirmed} onClick={() => void transcribe()}>Transcribe recording</button>
+          <button type="button" className={buttonClass} disabled={disabled || capability !== "live_configured" || busy || !confirmed} onClick={() => void transcribe()}>Transcribe recording</button>
         </div>
       )}
       <button type="button" className={buttonClass} disabled={disabled || busy || state !== "idle"} onClick={() => {

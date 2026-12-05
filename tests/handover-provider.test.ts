@@ -121,7 +121,7 @@ describe("Groq Chat Completions extractive provider", () => {
   it.each([400, 401, 403, 429, 500, 503])("sanitizes provider HTTP %i without falling back", async (status) => {
     const fetchImpl = vi.fn().mockResolvedValue(json({ error: "test-secret-key and private provider details" }, status));
     const error = await extractLiveHandover(input, live, fetchImpl).catch((error: unknown) => error);
-    expect(error).toMatchObject({ code: "provider_failed" });
+    expect(error).toMatchObject({ code: [401,403].includes(status) ? "provider_credentials" : status === 429 ? "provider_rate_limit" : status === 400 ? "provider_rejected" : "provider_failed" });
     expect(error).not.toHaveProperty("cause");
     expect(String(error)).not.toContain("test-secret-key");
     expect(String(error)).not.toContain("private provider details");

@@ -1,3 +1,4 @@
+import { safeErrorMessage } from "@/features/ai/error-message";
 import { z } from "zod";
 import { isbarSchema } from "@/features/handover/validation";
 import { COORDINATION_EVENT_TYPES, COORDINATION_ROLES, COORDINATION_STATUSES, TASK_STATUSES } from "@/features/coordination/contracts";
@@ -16,10 +17,10 @@ export const detailResponseSchema = summarySchema.extend({
   events: z.array(z.strictObject({ id: z.uuid(), type: z.enum(COORDINATION_EVENT_TYPES), role: z.enum(COORDINATION_ROLES).nullable(), createdAt: iso })),
 }).refine(value => new Set(value.tasks.map(task => task.role)).size === 3);
 export class ApiError extends Error {
-  constructor(public readonly status: number) { super("The request could not be completed."); }
+  constructor(public readonly status: number, message = "The request could not be completed.") { super(message); }
 }
-export async function requestJson<T>(url: string, schema: z.ZodType<T>, options: RequestInit = {}): Promise<T> {
+export async function requestJson<T>(url: string, schema: z.ZodType<T>, options: RequestInit = {}, safeMessages?: Readonly<Record<string,string>>): Promise<T> {
   const response = await fetch(url, { ...options, cache: "no-store", signal: options.signal ?? AbortSignal.timeout(45_000) });
-  if (!response.ok) throw new ApiError(response.status);
+  if (!response.ok) throw new ApiError(response.status, safeMessages ? await safeErrorMessage(response, safeMessages, "AI request failed. Your reviewed fields are preserved; use manual entry or try again later.") : undefined);
   return schema.parse(await response.json());
 }

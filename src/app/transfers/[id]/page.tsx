@@ -4,6 +4,8 @@ import { getDraft } from "@/features/transfers/service";
 import { TransferError } from "@/features/transfers/errors";
 import { TransferForm } from "@/components/transfers/transfer-form";
 
+import { getAiCapabilities } from "@/features/ai/capabilities";
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Edit transfer draft — Relay" };
@@ -35,7 +37,7 @@ export default async function TransferDetailPage({ params }: { params: Promise<{
           <p className="mt-2">Fill all three fields to save. No missing details have been invented.</p>
         </div>}
       </div>
-      <TransferForm key={draft.id} draft={draft} />
+      <TransferForm key={draft.id} draft={draft} capabilities={getAiCapabilities()} />
     </div>
   );
 }

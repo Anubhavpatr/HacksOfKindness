@@ -1,11 +1,11 @@
 import "server-only";
+import { readGroqConfig } from "@/features/ai/config.mjs";
 import { VoiceError } from "./errors";
 import { transcriptSchema } from "./validation";
 import { readVoiceBody } from "./body";
 
 // Groq's OpenAI-compatible endpoint; credentials never leave this server module.
 const TRANSCRIPTIONS_URL = "https://api.groq.com/openai/v1/audio/transcriptions";
-const DEFAULT_MODEL = "whisper-large-v3";
 const REQUEST_TIMEOUT_MS = 30_000;
 
 export type VoiceMode = "demo" | "live";
@@ -19,13 +19,8 @@ type Environment = Record<string, string | undefined>;
 // RELAY_VOICE_MODE defaults to demo. Live mode needs a Groq key;
 // a half-configured live mode fails closed instead of silently degrading.
 export function getVoiceConfig(env: Environment): VoiceConfig {
-  const mode = (env.RELAY_VOICE_MODE ?? "demo").trim().toLowerCase();
-  if (mode === "demo") return { mode: "demo" };
-  if (mode !== "live") throw new VoiceError("not_configured");
-  const apiKey = env.GROQ_API_KEY?.trim();
-  if (!apiKey) throw new VoiceError("not_configured");
-  const model = (env.RELAY_TRANSCRIPTION_MODEL ?? DEFAULT_MODEL).trim() || DEFAULT_MODEL;
-  return { mode: "live", apiKey, model };
+  try { return readGroqConfig(env, "voice"); }
+  catch { throw new VoiceError("not_configured"); }
 }
 
 export type TranscribeAudio = (audio: File, config: Extract<VoiceConfig, { mode: "live" }>) => Promise<string>;
@@ -56,11 +51,17 @@ export async function transcribeAudio(
     });
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});
-      throw new VoiceError(response.status === 429 || response.status >= 500 ? "provider_failed" : "provider_rejected");
+      const code = [401, 403, 404].includes(response.status) ? "provider_credentials"
+        : response.status === 429 ? "provider_rate_limit"
+        : [400, 415, 422].includes(response.status) ? "provider_audio" : "provider_failed";
+      throw new VoiceError(code);
     }
     const bytes = await readVoiceBody(response.body, 64 * 1024, controller.signal);
-    const payload: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    let payload: unknown;
+    try { payload = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
+    catch { throw new VoiceError("invalid_output"); }
     const text = payload && typeof payload === "object" && "text" in payload ? payload.text : undefined;
+    if (typeof text !== "string") throw new VoiceError("invalid_output");
     const parsed = transcriptSchema.safeParse(text);
     if (!parsed.success) {
       const tooLong = parsed.error.issues.some((issue) => issue.code === "too_big");
